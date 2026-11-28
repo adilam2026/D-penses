@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../auth/AuthContext';
 import { ApiError } from '../../api/client';
 import { maskEmail } from '../../auth/maskEmail';
-import { PinDots, PinPad } from '../../ui/PinPad';
+import { PinInput } from '../../ui/PinInput';
 import { CreatePinSteps } from './CreatePinSteps';
 import { colors, spacing } from '../../ui/theme';
 import { authStyles } from './authStyles';
@@ -116,16 +116,22 @@ export function ForgotPinFlow({ initialEmail, onCancel }: { initialEmail?: strin
             {step === 'code' && (
               <>
                 <Text style={authStyles.cardSubtitle}>Saisissez le code reçu à {masked}</Text>
-                <PinDots length={OTP_LENGTH} filled={code.length} testID="forgot-code-dots" />
+                {/* Clavier numérique natif ; vérification automatique au 6e chiffre (longueur fixe), comme avant. */}
+                <PinInput
+                  value={code}
+                  onChange={onCode}
+                  maxLength={OTP_LENGTH}
+                  editable={!busy}
+                  secure={false}
+                  placeholder="000000"
+                  accessibilityLabel="Code reçu par email"
+                  testID="forgot-code-input"
+                />
+                {busy ? <ActivityIndicator style={styles.busy} color={colors.primary} /> : null}
                 {error ? <Text style={authStyles.error}>{error}</Text> : null}
               </>
             )}
           </View>
-          {step === 'code' && (
-            <View style={authStyles.padArea}>
-              {busy ? <ActivityIndicator style={authStyles.busy} color={colors.primary} /> : <PinPad value={code} onChange={onCode} maxLength={OTP_LENGTH} />}
-            </View>
-          )}
         </>
       )}
       <View style={authStyles.links}>
@@ -139,4 +145,5 @@ export function ForgotPinFlow({ initialEmail, onCancel }: { initialEmail?: strin
 
 const styles = StyleSheet.create({
   sendText: { marginTop: spacing.sm },
+  busy: { marginTop: spacing.md },
 });

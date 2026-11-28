@@ -102,9 +102,10 @@ cette recette (aucun impact visuel, aucune modification de design) :
 - Paramètres > Sécurité : `settings-change-pin-row` ; modifier mon code :
   `change-pin-current-input`, `change-pin-current-submit`,
   `change-pin-error`, `change-pin-success`, `change-pin-finish`
-- « Code oublié ? » (inchangé) : le code reçu par EMAIL se saisit encore sur
-  le pavé de l'application (`pin-pad`, `pin-key-0` … `pin-key-9`) ; le
-  nouveau code personnel, lui, passe par `create-pin-input-*`
+- « Code oublié ? » : `forgot-send`, `forgot-code-input` (code reçu par
+  EMAIL, clavier numérique natif, vérifié automatiquement au 6e chiffre),
+  puis `create-pin-input-*` pour le nouveau code. Plus aucun pavé dessiné
+  (`pin-pad` / `pin-key-*` supprimés)
 - `menu-row-<slug>` (une entrée par ligne du menu ☰, ex. `menu-row-comptes`,
   `menu-row-deconnexion`) et `menu-close`
 - `transaction-row-<slug(libellé)>` sur les lignes d'historique de compte et

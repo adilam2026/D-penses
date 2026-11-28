@@ -116,9 +116,9 @@ async function enterLegacyPassword(digits: string) {
   await fireEvent.press(screen.getByTestId('pin-setup-current-submit'));
 }
 
-/** Code reçu par EMAIL (« Code oublié ? ») : parcours de récupération inchangé, toujours sur son pavé. */
-async function typeEmailCodeOnPad(digits: string) {
-  for (const d of digits) await fireEvent.press(screen.getByTestId(`pin-key-${d}`));
+/** Code reçu par EMAIL (« Code oublié ? ») : clavier natif, vérification automatique au 6e chiffre (inchangée). */
+async function typeEmailCode(digits: string) {
+  await fireEvent.changeText(screen.getByTestId('forgot-code-input'), digits);
 }
 
 /** Horloges simulées : heure réelle (Date.now) et horloge monotone (performance.now). */
@@ -544,6 +544,22 @@ describe('changer d’utilisateur', () => {
 });
 
 describe('« Code oublié ? » depuis l’écran verrouillé (récupération par email, inchangée)', () => {
+  it('code email faux : message du serveur, champ vidé, on reste à l’étape du code', async () => {
+    await rememberProfile(ADIL);
+    mocked.loadStoredTokens.mockResolvedValue({ accessToken: null, refreshToken: null });
+    mocked.requestPinReset.mockResolvedValue({ sent: true });
+    mocked.verifyPinReset.mockRejectedValue(new api.ApiError(400, 'Code invalide'));
+    await start();
+    await waitFor(() => screen.getByTestId('lock-gate'));
+    await fireEvent.press(screen.getByTestId('lock-forgot'));
+    await fireEvent.press(screen.getByTestId('forgot-send'));
+    await waitFor(() => screen.getByTestId('forgot-code-input'));
+    await typeEmailCode('135792');
+    await waitFor(() => expect(screen.getByText('Code invalide')).toBeTruthy());
+    expect(screen.getByTestId('forgot-code-input').props.value).toBe('');
+    expect(mocked.completePinReset).not.toHaveBeenCalled();
+  });
+
   it('email masqué, code email, nouveau code + confirmation -> application', async () => {
     await rememberProfile(ADIL);
     mocked.loadStoredTokens.mockResolvedValue({ accessToken: null, refreshToken: null });
@@ -560,7 +576,16 @@ describe('« Code oublié ? » depuis l’écran verrouillé (récupération par
 
     await fireEvent.press(screen.getByTestId('forgot-send'));
     await waitFor(() => expect(mocked.requestPinReset).toHaveBeenCalledWith(ADIL.email));
-    await typeEmailCodeOnPad('246810');
+    // Clavier numérique natif, chiffres visibles (pas le code personnel), aucun pavé dessiné.
+    const codeInput = screen.getByTestId('forgot-code-input');
+    expect(codeInput.props.keyboardType).toBe('number-pad');
+    expect(codeInput.props.secureTextEntry).toBe(false);
+    expect(codeInput.props.textContentType).toBe('oneTimeCode');
+    expect(screen.queryByTestId('pin-pad')).toBeNull();
+    // Rien n'est envoyé avant le 6e chiffre.
+    await typeEmailCode('24681');
+    expect(mocked.verifyPinReset).not.toHaveBeenCalled();
+    await typeEmailCode('246810');
     await waitFor(() => expect(mocked.verifyPinReset).toHaveBeenCalledWith(ADIL.email, '246810'));
     await createPin('730518');
     await waitFor(() => expect(status()).toBe('signedIn'));

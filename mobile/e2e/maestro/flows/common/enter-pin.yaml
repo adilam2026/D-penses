@@ -3,8 +3,8 @@ appId: com.depenses.mobile
 # Sous-flow : saisit ${DIGITS} au CLAVIER NUMÉRIQUE NATIF du téléphone dans
 # le champ ${INPUT_ID}, puis touche ${SUBMIT_ID} (« Valider » / « Se
 # connecter ») — aucune validation automatique : le code fait 4 OU 6
-# chiffres. Le pavé dessiné par l'application (pin-key-*) n'existe plus pour
-# le code personnel. Longueur quelconque (code de 4 ou 6 chiffres, ou ancien
+# chiffres. Le pavé dessiné par l'application (pin-key-*) n'existe plus.
+# Longueur quelconque (code de 4 ou 6 chiffres, ou ancien
 # mot de passe numérique 8/9 chiffres pour la transition).
 - tapOn:
     id: "${INPUT_ID}"

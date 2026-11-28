@@ -16,6 +16,10 @@ export function digitsOnly(text: string, maxLength: number): string {
  *
  * Pas de validation automatique ici : avec un code de 4 OU 6 chiffres, le
  * parent décide (bouton « Valider » actif à 4 et 6 chiffres seulement).
+ *
+ * `secure={false}` : code de vérification reçu par EMAIL (« Code oublié ? ») —
+ * même clavier natif et même rendu, chiffres visibles (ce n'est pas le code
+ * personnel), collage autorisé et suggestion du code par le système.
  */
 export const PinInput = forwardRef<
   TextInput,
@@ -28,10 +32,11 @@ export const PinInput = forwardRef<
     autoFocus?: boolean;
     accessibilityLabel?: string;
     placeholder?: string;
+    secure?: boolean;
     testID?: string;
   }
 >(function PinInput(
-  { value, onChange, maxLength, onSubmit, editable = true, autoFocus = true, accessibilityLabel = 'Code', placeholder = '••••', testID = 'pin-input' },
+  { value, onChange, maxLength, onSubmit, editable = true, autoFocus = true, accessibilityLabel = 'Code', placeholder = '••••', secure = true, testID = 'pin-input' },
   ref,
 ) {
   const [focused, setFocused] = useState(false);
@@ -44,17 +49,17 @@ export const PinInput = forwardRef<
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
       maxLength={maxLength}
-      secureTextEntry
+      secureTextEntry={secure}
       keyboardType="number-pad"
       inputMode="numeric"
       returnKeyType="done"
-      autoComplete="off"
+      autoComplete={secure ? 'off' : 'one-time-code'}
       autoCorrect={false}
       autoCapitalize="none"
       spellCheck={false}
-      textContentType="none"
-      importantForAutofill="no"
-      contextMenuHidden
+      textContentType={secure ? 'none' : 'oneTimeCode'}
+      importantForAutofill={secure ? 'no' : 'auto'}
+      contextMenuHidden={secure}
       editable={editable}
       autoFocus={autoFocus}
       placeholder={placeholder}
