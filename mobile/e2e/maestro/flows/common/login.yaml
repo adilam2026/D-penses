@@ -1,8 +1,8 @@
 appId: com.depenses.mobile
 ---
 # Sous-flow réutilisable (appelé via runFlow) : première connexion sur un
-# appareil vierge avec le compte de démonstration E2E — email, puis code à
-# 6 chiffres sur le pavé numérique (validation automatique au 6e chiffre).
+# appareil vierge avec le compte de démonstration E2E — email, puis code
+# (4 ou 6 chiffres) au clavier numérique natif + « Valider ».
 # ${E2E_EMAIL} / ${E2E_PIN} sont injectés par le workflow android-e2e.yml
 # (E2E_PIN = secret GitHub, jamais dans Git). clearState garantit que chaque
 # flow top-level repart d'une app fraîchement installée (aucune session ni
@@ -19,11 +19,13 @@ appId: com.depenses.mobile
 - tapOn:
     id: "login-continue"
 - assertVisible:
-    id: "pin-pad"
+    id: "pin-input"
 - runFlow:
-    file: enter-digits.yaml
+    file: enter-pin.yaml
     env:
       DIGITS: ${E2E_PIN}
+      INPUT_ID: "pin-input"
+      SUBMIT_ID: "login-submit"
 - runFlow:
     file: pin-setup-if-required.yaml
     env:

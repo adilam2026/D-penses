@@ -5,16 +5,28 @@ import { IpRateLimitGuard } from './ip-rate-limit.guard';
 import { MailerService } from './mailer.service';
 
 describe('code personnel — règles', () => {
-  it('exactement 6 chiffres', () => {
-    for (const ok of ['482913', '000001', '730518']) expect(PIN_PATTERN.test(ok)).toBe(true);
-    for (const ko of ['48291', '4829134', 'abcdef', ' 48291', '48291\n']) expect(PIN_PATTERN.test(ko)).toBe(false);
+  it('4 OU 6 chiffres ; 5, 7 et tout le reste refusés', () => {
+    for (const ok of ['4829', '0001', '482913', '000001', '730518']) expect(PIN_PATTERN.test(ok)).toBe(true);
+    for (const ko of ['482', '48291', '4829134', 'abcd', 'abcdef', ' 4829', '4829\n', '48291\n', '']) expect(PIN_PATTERN.test(ko)).toBe(false);
   });
 
-  it('triviaux : chiffres identiques et suites de pas ±1, rien de plus', () => {
+  it('triviaux à 6 chiffres : chiffres identiques et suites de pas ±1, rien de plus', () => {
     for (const trivial of ['000000', '111111', '999999', '123456', '234567', '456789', '012345', '654321', '987654', '543210']) {
       expect(isTrivialPin(trivial)).toBe(true);
     }
     for (const ok of ['482913', '112233', '121212', '135791', '890123', '102030', '000001']) expect(isTrivialPin(ok)).toBe(false);
+  });
+
+  it('triviaux à 4 chiffres : mêmes règles', () => {
+    for (const trivial of ['0000', '1111', '9999', '1234', '2345', '6789', '0123', '4321', '9876', '3210']) {
+      expect(isTrivialPin(trivial)).toBe(true);
+    }
+    for (const ok of ['4829', '1122', '1212', '1357', '8901', '1020', '0001', '7391']) expect(isTrivialPin(ok)).toBe(false);
+  });
+
+  it('5 chiffres : jamais considéré comme un code (ni valide, ni trivial)', () => {
+    expect(PIN_PATTERN.test('12345')).toBe(false);
+    expect(isTrivialPin('12345')).toBe(false);
   });
 });
 

@@ -1,9 +1,9 @@
 appId: com.depenses.mobile
 ---
 # Parcours 1 — Connexion (nouvel appareil)
-# Email, puis code à 6 chiffres sur le pavé numérique : aucun champ mot de
-# passe, aucun bouton « Se connecter » à toucher (validation automatique au
-# 6e chiffre), arrivée sur l'Accueil sous le shell "Finance Maison".
+# Email, puis code (4 ou 6 chiffres) au clavier numérique natif dans un champ
+# masqué, puis « Valider » (aucune validation automatique) ; arrivée sur
+# l'Accueil sous le shell "Finance Maison". Plus aucun pavé dessiné.
 - launchApp:
     clearState: true
 - assertVisible:
@@ -15,15 +15,17 @@ appId: com.depenses.mobile
 - tapOn:
     id: "login-continue"
 - assertVisible:
-    id: "pin-pad"
+    id: "pin-input"
 - assertVisible:
-    id: "pin-dots"
-- assertNotVisible:
     id: "login-submit"
+- assertNotVisible:
+    id: "pin-pad"
 - runFlow:
-    file: common/enter-digits.yaml
+    file: common/enter-pin.yaml
     env:
       DIGITS: ${E2E_PIN}
+      INPUT_ID: "pin-input"
+      SUBMIT_ID: "login-submit"
 - assertVisible:
     text: "MES COMPTES"
 - assertVisible:

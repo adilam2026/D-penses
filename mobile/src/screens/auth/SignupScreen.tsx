@@ -31,7 +31,7 @@ export function SignupScreen() {
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [email, setEmail] = useState('');
-  // Plus de mot de passe : l'inscription crée directement le code personnel à 6 chiffres.
+  // Plus de mot de passe : l'inscription crée directement le code personnel (4 ou 6 chiffres).
   const [step, setStep] = useState<'info' | 'pin'>('info');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);

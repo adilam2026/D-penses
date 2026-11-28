@@ -1,10 +1,13 @@
 /**
- * Code personnel : EXACTEMENT 6 chiffres, refusé s'il est manifestement
- * trivial. Volontairement court : 6 chiffres identiques et les suites
- * croissantes/décroissantes de pas 1 (123456, 654321, 012345, 987654…) —
- * pas davantage, pour qu'un code personnel reste simple à choisir.
+ * Code personnel : 4 OU 6 chiffres (5 refusé), refusé s'il est manifestement
+ * trivial. Volontairement court : chiffres tous identiques et suites
+ * croissantes/décroissantes de pas 1 (1111, 1234, 4321, 0123, 9876 ;
+ * 111111, 123456, 654321, 012345, 987654…) — pas davantage, pour qu'un code
+ * personnel reste simple à choisir.
  */
-export const PIN_PATTERN = /^\d{6}$/;
+export const PIN_PATTERN = /^(?:\d{4}|\d{6})$/;
+
+export const PIN_FORMAT_MESSAGE = 'Le code doit contenir 4 ou 6 chiffres';
 
 export function isTrivialPin(pin: string): boolean {
   if (!PIN_PATTERN.test(pin)) return false;

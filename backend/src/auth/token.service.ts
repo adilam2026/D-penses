@@ -6,7 +6,7 @@ import * as crypto from 'node:crypto';
 export interface AccessTokenPayload {
   sub: string;
   householdId: string | null;
-  /** true tant que l'utilisateur n'a pas défini son code à 6 chiffres. */
+  /** true tant que l'utilisateur n'a pas défini son code personnel. */
   pinRequired: boolean;
 }
 

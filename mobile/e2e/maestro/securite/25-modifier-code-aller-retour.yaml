@@ -1,0 +1,108 @@
+appId: com.depenses.mobile
+---
+# Parcours 25 — Paramètres > Sécurité > Modifier mon code d'accès
+# (dans l'application, sans email ni code de vérification)
+#
+# HORS SUITE STANDARD (dossier securite/, jamais lancé par
+# `maestro test .../flows` ni par android-e2e.yml) : ce parcours MODIFIE le
+# code du compte utilisé. Aller-retour pour le laisser dans son état initial :
+#   ${E2E_PIN} (6 chiffres) -> ${E2E_ALT_PIN} (4 chiffres) -> ${E2E_PIN}.
+# À lancer uniquement explicitement, avec un compte de test DÉDIÉ (jamais le
+# compte démo partagé ni PROD) :
+#   maestro test mobile/e2e/maestro/securite/25-modifier-code-aller-retour.yaml \
+#     -e E2E_EMAIL=... -e E2E_PIN=... -e E2E_ALT_PIN=...
+# Les valeurs viennent de secrets — jamais de Git. E2E_ALT_PIN : 4 chiffres
+# non triviaux (ni 1234, ni 1111…), différent de E2E_PIN.
+- runFlow: ../flows/common/login.yaml
+
+# 6 -> 4 chiffres
+- tapOn:
+    id: "app-shell-menu-button"
+- scrollUntilVisible:
+    element:
+      id: "menu-row-parametres"
+- tapOn:
+    id: "menu-row-parametres"
+- scrollUntilVisible:
+    element:
+      id: "settings-change-pin-row"
+- tapOn:
+    id: "settings-change-pin-row"
+- assertVisible:
+    text: "Étape 1 sur 3"
+- runFlow:
+    file: ../flows/common/enter-pin.yaml
+    env:
+      DIGITS: ${E2E_PIN}
+      INPUT_ID: "change-pin-current-input"
+      SUBMIT_ID: "change-pin-current-submit"
+- assertVisible:
+    id: "create-pin-create"
+- runFlow:
+    file: ../flows/common/enter-pin.yaml
+    env:
+      DIGITS: ${E2E_ALT_PIN}
+      INPUT_ID: "create-pin-input-create"
+      SUBMIT_ID: "create-pin-submit"
+- assertVisible:
+    id: "create-pin-confirm"
+- runFlow:
+    file: ../flows/common/enter-pin.yaml
+    env:
+      DIGITS: ${E2E_ALT_PIN}
+      INPUT_ID: "create-pin-input-confirm"
+      SUBMIT_ID: "create-pin-submit"
+- assertVisible:
+    text: "Code modifié avec succès"
+- tapOn:
+    id: "change-pin-finish"
+
+# Aucune reconnexion demandée : toujours dans l'application. Redémarrage ->
+# verrou -> le NOUVEAU code (4 chiffres) déverrouille.
+- stopApp
+- launchApp:
+    clearState: false
+- assertVisible:
+    id: "lock-screen"
+- runFlow:
+    file: ../flows/common/enter-pin.yaml
+    env:
+      DIGITS: ${E2E_ALT_PIN}
+      INPUT_ID: "pin-input"
+      SUBMIT_ID: "lock-submit"
+- assertVisible:
+    text: "MES COMPTES"
+
+# 4 -> 6 chiffres (retour au code initial)
+- tapOn:
+    id: "app-shell-menu-button"
+- scrollUntilVisible:
+    element:
+      id: "menu-row-parametres"
+- tapOn:
+    id: "menu-row-parametres"
+- scrollUntilVisible:
+    element:
+      id: "settings-change-pin-row"
+- tapOn:
+    id: "settings-change-pin-row"
+- runFlow:
+    file: ../flows/common/enter-pin.yaml
+    env:
+      DIGITS: ${E2E_ALT_PIN}
+      INPUT_ID: "change-pin-current-input"
+      SUBMIT_ID: "change-pin-current-submit"
+- runFlow:
+    file: ../flows/common/enter-pin.yaml
+    env:
+      DIGITS: ${E2E_PIN}
+      INPUT_ID: "create-pin-input-create"
+      SUBMIT_ID: "create-pin-submit"
+- runFlow:
+    file: ../flows/common/enter-pin.yaml
+    env:
+      DIGITS: ${E2E_PIN}
+      INPUT_ID: "create-pin-input-confirm"
+      SUBMIT_ID: "create-pin-submit"
+- assertVisible:
+    text: "Code modifié avec succès"

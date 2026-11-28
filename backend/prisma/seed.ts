@@ -25,13 +25,13 @@ async function main() {
     return;
   }
 
-  // Code personnel à 6 chiffres du compte démo, fourni par l'environnement
+  // Code personnel (4 ou 6 chiffres) du compte démo, fourni par l'environnement
   // (jamais dans Git). Sans lui, aucun compte démo n'est créé — le déploiement
   // continue normalement (environnement où la démo existe déjà : rien à faire).
   const demoPin = process.env.SEED_DEMO_PIN ?? '';
   if (!PIN_PATTERN.test(demoPin) || isTrivialPin(demoPin)) {
     // eslint-disable-next-line no-console
-    console.log('SEED_DEMO_PIN absent ou invalide (6 chiffres non triviaux) — compte démo non créé.');
+    console.log('SEED_DEMO_PIN absent ou invalide (4 ou 6 chiffres non triviaux) — compte démo non créé.');
     return;
   }
   const passwordHash = await bcrypt.hash(demoPin, 12);

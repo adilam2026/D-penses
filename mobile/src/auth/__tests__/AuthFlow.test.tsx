@@ -31,6 +31,7 @@ jest.mock('../../api/client', () => {
     login: jest.fn(),
     unlock: jest.fn(),
     setPin: jest.fn(),
+    verifyPin: jest.fn(),
     logout: jest.fn(async () => undefined),
     clearTokens: jest.fn(async () => undefined),
     setTokens: jest.fn(async () => undefined),
@@ -51,7 +52,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-
 import * as SecureStore from 'expo-secure-store';
 import * as api from '../../api/client';
 import { clearCache } from '../../state/cache';
-import { AuthProvider, LOCK_AFTER_MS, useAuth } from '../AuthContext';
+import { AuthProvider, UNLOCK_WINDOW_MS, useAuth } from '../AuthContext';
 import { LockGate } from '../LockGate';
 import { PinSetupScreen } from '../../screens/auth/PinSetupScreen';
 import { readProfiles, rememberProfile } from '../secureStorage';
@@ -95,8 +96,35 @@ async function start() {
 // masqué aux lecteurs d'écran (voulu) — la sonde de test doit donc l'inclure.
 const status = () => screen.getByTestId('status', { includeHiddenElements: true }).props.children as string;
 
-async function typeDigits(digits: string) {
+/** Code au clavier natif sur l'écran verrouillé, puis « Valider » (aucune validation automatique). */
+async function enterLockPin(digits: string) {
+  await fireEvent.changeText(screen.getByTestId('pin-input'), digits);
+  await fireEvent.press(screen.getByTestId('lock-submit'));
+}
+
+/** Nouveau code puis confirmation (CreatePinSteps), au clavier natif. */
+async function createPin(digits: string, confirmation = digits) {
+  await fireEvent.changeText(screen.getByTestId('create-pin-input-create'), digits);
+  await fireEvent.press(screen.getByTestId('create-pin-submit'));
+  await fireEvent.changeText(screen.getByTestId('create-pin-input-confirm'), confirmation);
+  await fireEvent.press(screen.getByTestId('create-pin-submit'));
+}
+
+/** Ancien mot de passe (transition), au clavier natif. */
+async function enterLegacyPassword(digits: string) {
+  await fireEvent.changeText(screen.getByTestId('pin-setup-current-input'), digits);
+  await fireEvent.press(screen.getByTestId('pin-setup-current-submit'));
+}
+
+/** Code reçu par EMAIL (« Code oublié ? ») : parcours de récupération inchangé, toujours sur son pavé. */
+async function typeEmailCodeOnPad(digits: string) {
   for (const d of digits) await fireEvent.press(screen.getByTestId(`pin-key-${d}`));
+}
+
+/** Horloges simulées : heure réelle (Date.now) et horloge monotone (performance.now). */
+function setClock(wall: number, mono: number = wall) {
+  jest.spyOn(Date, 'now').mockReturnValue(wall);
+  jest.spyOn(performance, 'now').mockReturnValue(mono);
 }
 
 beforeEach(() => {
@@ -150,24 +178,57 @@ describe('déverrouillage (code vérifié par le serveur)', () => {
     mocked.currentRefreshToken.mockReturnValue('refresh-adil');
   });
 
-  it('6 chiffres -> /auth/unlock, puis application', async () => {
+  it('code à 6 chiffres + Valider -> /auth/unlock, puis application', async () => {
     mocked.unlock.mockResolvedValue(tokens());
     await start();
     await waitFor(() => screen.getByTestId('lock-gate'));
-    await typeDigits('730518');
+    await enterLockPin('730518');
     await waitFor(() => expect(status()).toBe('signedIn'));
     expect(mocked.unlock).toHaveBeenCalledWith('refresh-adil', '730518');
     expect(screen.queryByTestId('lock-gate')).toBeNull();
     expect(screen.getByTestId('app-content')).toBeTruthy();
   });
 
+  it('code à 4 chiffres + Valider -> /auth/unlock, puis application', async () => {
+    mocked.unlock.mockResolvedValue(tokens());
+    await start();
+    await waitFor(() => screen.getByTestId('lock-gate'));
+    await enterLockPin('4829');
+    await waitFor(() => expect(status()).toBe('signedIn'));
+    expect(mocked.unlock).toHaveBeenCalledWith('refresh-adil', '4829');
+  });
+
+  it('aucune validation automatique ; Valider actif à 4 et 6 chiffres, jamais à 3 ou 5', async () => {
+    await start();
+    await waitFor(() => screen.getByTestId('lock-gate'));
+    const input = screen.getByTestId('pin-input');
+    const disabled = () => screen.getByTestId('lock-submit').props.accessibilityState?.disabled;
+    expect(input.props.secureTextEntry).toBe(true);
+    expect(input.props.keyboardType).toBe('number-pad');
+    for (const [text, isDisabled] of [['', true], ['482', true], ['4829', false], ['48291', true], ['482913', false]] as const) {
+      await fireEvent.changeText(input, text);
+      expect(disabled()).toBe(isDisabled);
+    }
+    expect(screen.getByTestId('pin-length-hint').props.children).toBe('4 ou 6 chiffres');
+    await fireEvent.changeText(input, '48291');
+    expect(screen.getByTestId('pin-length-hint').props.children).toBe('Le code fait 4 ou 6 chiffres');
+    await fireEvent.press(screen.getByTestId('lock-submit'));
+    expect(mocked.unlock).not.toHaveBeenCalled();
+    // Lettres et caractères collés ignorés, 6 chiffres au maximum.
+    await fireEvent.changeText(input, '4a8-2 9139');
+    expect(screen.getByTestId('pin-input').props.value).toBe('482913');
+    expect(mocked.unlock).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('pin-pad')).toBeNull();
+    expect(screen.queryByTestId('pin-key-1')).toBeNull();
+  });
+
   it('mauvais code : message serveur, saisie effacée, toujours verrouillé', async () => {
     mocked.unlock.mockRejectedValue(new api.ApiError(401, 'Code incorrect', 'INVALID_PIN'));
     await start();
     await waitFor(() => screen.getByTestId('lock-gate'));
-    await typeDigits('111112');
+    await enterLockPin('111112');
     await waitFor(() => expect(screen.getByTestId('lock-error').props.children).toBe('Code incorrect'));
-    expect(screen.queryByTestId('pin-dots-0-filled')).toBeNull();
+    expect(screen.getByTestId('pin-input').props.value).toBe('');
     expect(status()).toBe('locked');
   });
 
@@ -175,7 +236,7 @@ describe('déverrouillage (code vérifié par le serveur)', () => {
     mocked.unlock.mockRejectedValue(new api.ApiError(429, 'Trop de tentatives. Réessayez dans 5 minutes.', 'TOO_MANY_ATTEMPTS'));
     await start();
     await waitFor(() => screen.getByTestId('lock-gate'));
-    await typeDigits('730518');
+    await enterLockPin('730518');
     await waitFor(() => expect(screen.getByTestId('lock-error').props.children).toBe('Trop de tentatives. Réessayez dans 5 minutes.'));
   });
 
@@ -184,7 +245,7 @@ describe('déverrouillage (code vérifié par le serveur)', () => {
     mocked.login.mockResolvedValue(tokens());
     await start();
     await waitFor(() => screen.getByTestId('lock-gate'));
-    await typeDigits('730518');
+    await enterLockPin('730518');
     await waitFor(() => expect(status()).toBe('signedIn'));
     expect(mocked.login).toHaveBeenCalledWith(ADIL.email, '730518');
   });
@@ -198,68 +259,176 @@ describe('déverrouillage (code vérifié par le serveur)', () => {
   });
 });
 
-describe('verrouillage après arrière-plan (heure réelle de départ)', () => {
-  async function unlockedApp() {
+describe('fenêtre fixe de 60 minutes depuis la dernière saisie correcte du code', () => {
+  const T0 = 1_000_000_000;
+  const MIN = 60_000;
+
+  let changePin: ((current: string, next: string) => Promise<void>) | undefined;
+  function GrabChangePin() {
+    changePin = useAuth().changePin;
+    return null;
+  }
+
+  /** Code saisi (et accepté par le serveur) à T0. */
+  async function unlockedAt(t = T0) {
     await rememberProfile(ADIL);
     mocked.loadStoredTokens.mockResolvedValue({ accessToken: 'a', refreshToken: 'r' });
     mocked.getAuthSession.mockResolvedValue({ ...ADIL, mustSetPin: false });
     mocked.currentRefreshToken.mockReturnValue('refresh-adil');
     mocked.unlock.mockResolvedValue(tokens());
-    await start();
+    await render(
+      <AuthProvider>
+        <GrabChangePin />
+        <Harness />
+      </AuthProvider>,
+    );
     await waitFor(() => screen.getByTestId('lock-gate'));
-    await typeDigits('730518');
+    setClock(t);
+    await enterLockPin('730518');
     await waitFor(() => expect(status()).toBe('signedIn'));
   }
 
-  async function goBackgroundAt(t: number) {
-    jest.spyOn(Date, 'now').mockReturnValue(t);
+  async function leave() {
     await act(async () => appStateHandler!('background'));
   }
-  async function comeBackAt(t: number) {
-    jest.spyOn(Date, 'now').mockReturnValue(t);
+  /** Quitte puis revient au premier plan à l'instant donné (heure réelle + monotone). */
+  async function returnAt(wall: number, mono: number = wall) {
+    await leave();
+    setClock(wall, mono);
     await act(async () => appStateHandler!('active'));
   }
+  const isLocked = () => screen.queryByTestId('lock-gate') !== null;
 
   it('masque opaque immédiat dès que l’application quitte le premier plan', async () => {
-    await unlockedApp();
-    await goBackgroundAt(1_000_000);
+    await unlockedAt();
+    await leave();
     expect(screen.getByTestId('privacy-mask')).toBeTruthy();
   });
 
-  it('retour avant 15 s : pas de code', async () => {
-    await unlockedApp();
-    await goBackgroundAt(1_000_000);
-    await comeBackAt(1_000_000 + LOCK_AFTER_MS - 1);
+  it('retour après 20 min : pas de code', async () => {
+    await unlockedAt();
+    await returnAt(T0 + 20 * MIN);
+    expect(isLocked()).toBe(false);
     expect(screen.queryByTestId('privacy-mask')).toBeNull();
-    expect(screen.queryByTestId('lock-gate')).toBeNull();
   });
 
-  it('retour à 15 s ou plus : verrouillé, sans affichage fugitif des données', async () => {
-    await unlockedApp();
-    await goBackgroundAt(1_000_000);
-    await comeBackAt(1_000_000 + LOCK_AFTER_MS);
-    expect(screen.getByTestId('lock-gate')).toBeTruthy();
+  it('retour après 59 min : pas de code', async () => {
+    await unlockedAt();
+    await returnAt(T0 + 59 * MIN);
+    expect(isLocked()).toBe(false);
+  });
+
+  it('retour à exactement 60 min : code demandé, sans affichage fugitif des données', async () => {
+    await unlockedAt();
+    expect(UNLOCK_WINDOW_MS).toBe(60 * MIN);
+    await returnAt(T0 + 60 * MIN);
+    expect(isLocked()).toBe(true);
     expect(screen.queryByTestId('privacy-mask')).toBeNull();
     expect(screen.getByTestId('lock-name').props.children).toBe('Adil');
   });
 
-  it('plusieurs changements d’état : le délai part du PREMIER départ', async () => {
-    await unlockedApp();
-    await goBackgroundAt(1_000_000);
-    await act(async () => appStateHandler!('inactive'));
-    await comeBackAt(1_000_000 + 20_000);
-    expect(screen.getByTestId('lock-gate')).toBeTruthy();
+  it('retour après 61 min : code demandé', async () => {
+    await unlockedAt();
+    await returnAt(T0 + 61 * MIN);
+    expect(isLocked()).toBe(true);
   });
 
-  it('horloge reculée pendant l’arrière-plan : verrouillé par prudence', async () => {
-    await unlockedApp();
-    await goBackgroundAt(1_000_000);
-    await comeBackAt(999_000);
-    expect(screen.getByTestId('lock-gate')).toBeTruthy();
+  it('fenêtre FIXE : les retours et l’utilisation ne repoussent jamais l’échéance', async () => {
+    await unlockedAt();
+    await returnAt(T0 + 15 * MIN);
+    await returnAt(T0 + 30 * MIN);
+    await returnAt(T0 + 59 * MIN);
+    expect(isLocked()).toBe(false);
+    // Seulement 1 min depuis le dernier retour, mais 60 min depuis la saisie du code.
+    await returnAt(T0 + 60 * MIN);
+    expect(isLocked()).toBe(true);
+  });
+
+  it('nouveau code saisi à l’échéance : nouvelle fenêtre de 60 min à partir de cette saisie', async () => {
+    await unlockedAt();
+    await returnAt(T0 + 60 * MIN);
+    expect(isLocked()).toBe(true);
+    await enterLockPin('730518');
+    await waitFor(() => expect(status()).toBe('signedIn'));
+    expect(isLocked()).toBe(false);
+    await returnAt(T0 + 119 * MIN);
+    expect(isLocked()).toBe(false);
+    await returnAt(T0 + 120 * MIN);
+    expect(isLocked()).toBe(true);
+  });
+
+  it('heure du téléphone reculée : verrouillé par prudence', async () => {
+    await unlockedAt();
+    await returnAt(T0 - 1_000, T0 + 30 * MIN);
+    expect(isLocked()).toBe(true);
+  });
+
+  it('heure reculée pour prolonger la fenêtre (horloge monotone en avance) : verrouillé', async () => {
+    await unlockedAt();
+    // L'heure affichée prétend 10 min, l'horloge monotone en a compté 30.
+    await returnAt(T0 + 10 * MIN, T0 + 30 * MIN);
+    expect(isLocked()).toBe(true);
+  });
+
+  it('horloge monotone ayant atteint 60 min : verrouillé même si l’heure réelle a été reculée', async () => {
+    await unlockedAt();
+    await returnAt(T0 + 59 * MIN, T0 + 60 * MIN);
+    expect(isLocked()).toBe(true);
+  });
+
+  it('veille profonde (horloge monotone en retard) : l’heure réelle fait foi, verrouillé après 60 min', async () => {
+    await unlockedAt();
+    await returnAt(T0 + 61 * MIN, T0 + 5 * MIN);
+    expect(isLocked()).toBe(true);
+  });
+
+  it('plusieurs changements d’état (inactive/background) : même règle, aucun prolongement', async () => {
+    await unlockedAt();
+    await leave();
+    await act(async () => appStateHandler!('inactive'));
+    setClock(T0 + 30 * MIN);
+    await act(async () => appStateHandler!('active'));
+    expect(isLocked()).toBe(false);
+    await returnAt(T0 + 60 * MIN);
+    expect(isLocked()).toBe(true);
+  });
+
+  it('« Modifier mon code » : le nouveau code saisi ouvre une nouvelle fenêtre', async () => {
+    mocked.setPin.mockResolvedValue(tokens());
+    await unlockedAt();
+    setClock(T0 + 50 * MIN);
+    await act(async () => {
+      await changePin!('730518', '4829');
+    });
+    expect(mocked.setPin).toHaveBeenCalledWith('730518', '4829');
+    expect(mocked.setTokens).toHaveBeenLastCalledWith(tokens());
+    // Pas de reconnexion : toujours dans l'application.
+    expect(status()).toBe('signedIn');
+    expect(isLocked()).toBe(false);
+    await returnAt(T0 + 109 * MIN);
+    expect(isLocked()).toBe(false);
+    await returnAt(T0 + 110 * MIN);
+    expect(isLocked()).toBe(true);
+  });
+
+  it('session expirée/révoquée : verrou immédiat même dans la fenêtre, puis nouvelle fenêtre après le code', async () => {
+    await unlockedAt();
+    const handler = mocked.onSessionExpired.mock.calls.map(([h]) => h).filter(Boolean).pop() as () => void;
+    mocked.currentRefreshToken.mockReturnValue(null);
+    setClock(T0 + 5 * MIN);
+    await act(async () => handler());
+    expect(isLocked()).toBe(true);
+    mocked.login.mockResolvedValue(tokens());
+    await enterLockPin('730518');
+    await waitFor(() => expect(status()).toBe('signedIn'));
+    await returnAt(T0 + 64 * MIN);
+    expect(isLocked()).toBe(false);
+    await returnAt(T0 + 65 * MIN);
+    expect(isLocked()).toBe(true);
   });
 });
 
-describe('transition ancien mot de passe -> code à 6 chiffres', () => {
+describe('transition ancien mot de passe -> code personnel (4 ou 6 chiffres)', () => {
   it('déjà connecté à l’installation : ancien mot de passe redemandé, puis création + confirmation', async () => {
     mocked.loadStoredTokens.mockResolvedValue({ accessToken: 'a', refreshToken: 'r' });
     mocked.getAuthSession.mockResolvedValue({ ...ADIL, mustSetPin: true });
@@ -270,10 +439,8 @@ describe('transition ancien mot de passe -> code à 6 chiffres', () => {
     // Pas encore mémorisé tant que le code n'est pas défini.
     expect(await readProfiles()).toEqual([]);
 
-    await typeDigits('87654321');
-    await fireEvent.press(screen.getByTestId('pin-setup-current-submit'));
-    await typeDigits('730518');
-    await typeDigits('730518');
+    await enterLegacyPassword('87654321');
+    await createPin('730518');
     await waitFor(() => expect(status()).toBe('signedIn'));
     expect(mocked.setPin).toHaveBeenCalledWith('87654321', '730518');
     expect(await readProfiles()).toEqual([ADIL]);
@@ -299,10 +466,21 @@ describe('transition ancien mot de passe -> code à 6 chiffres', () => {
     });
     expect(status()).toBe('mustSetPin');
     expect(screen.queryByTestId('pin-setup-current')).toBeNull();
-    await typeDigits('730518');
-    await typeDigits('730518');
+    await createPin('730518');
     await waitFor(() => expect(status()).toBe('signedIn'));
     expect(mocked.setPin).toHaveBeenCalledWith('987654321', '730518');
+  });
+
+  it('transition vers un code à 4 chiffres : création + confirmation', async () => {
+    mocked.loadStoredTokens.mockResolvedValue({ accessToken: 'a', refreshToken: 'r' });
+    mocked.getAuthSession.mockResolvedValue({ ...ADIL, mustSetPin: true });
+    mocked.setPin.mockResolvedValue(tokens());
+    await start();
+    await waitFor(() => expect(status()).toBe('mustSetPin'));
+    await enterLegacyPassword('87654321');
+    await createPin('4829');
+    await waitFor(() => expect(status()).toBe('signedIn'));
+    expect(mocked.setPin).toHaveBeenCalledWith('87654321', '4829');
   });
 
   it('ancien mot de passe refusé par le serveur : retour à sa saisie', async () => {
@@ -311,10 +489,8 @@ describe('transition ancien mot de passe -> code à 6 chiffres', () => {
     mocked.setPin.mockRejectedValue(new api.ApiError(401, 'Code ou mot de passe actuel incorrect', 'INVALID_CREDENTIAL'));
     await start();
     await waitFor(() => expect(status()).toBe('mustSetPin'));
-    await typeDigits('11112222');
-    await fireEvent.press(screen.getByTestId('pin-setup-current-submit'));
-    await typeDigits('730518');
-    await typeDigits('730518');
+    await enterLegacyPassword('11112222');
+    await createPin('730518');
     await waitFor(() => expect(screen.getByTestId('pin-setup-current')).toBeTruthy());
     expect(screen.getByText('Code ou mot de passe actuel incorrect')).toBeTruthy();
     expect(status()).toBe('mustSetPin');
@@ -340,7 +516,7 @@ describe('changer d’utilisateur', () => {
     expect(clearCache).toHaveBeenCalled();
 
     mocked.login.mockResolvedValue(tokens(LAMIAA.userId, 'Lamiaa'));
-    await typeDigits('205819');
+    await enterLockPin('205819');
     await waitFor(() => expect(status()).toBe('signedIn'));
     expect(mocked.login).toHaveBeenCalledWith(LAMIAA.email, '205819');
     expect(mocked.unlock).not.toHaveBeenCalled();
@@ -367,7 +543,7 @@ describe('changer d’utilisateur', () => {
   });
 });
 
-describe('« Code oublié ? » depuis l’écran verrouillé', () => {
+describe('« Code oublié ? » depuis l’écran verrouillé (récupération par email, inchangée)', () => {
   it('email masqué, code email, nouveau code + confirmation -> application', async () => {
     await rememberProfile(ADIL);
     mocked.loadStoredTokens.mockResolvedValue({ accessToken: null, refreshToken: null });
@@ -384,10 +560,9 @@ describe('« Code oublié ? » depuis l’écran verrouillé', () => {
 
     await fireEvent.press(screen.getByTestId('forgot-send'));
     await waitFor(() => expect(mocked.requestPinReset).toHaveBeenCalledWith(ADIL.email));
-    await typeDigits('246810');
+    await typeEmailCodeOnPad('246810');
     await waitFor(() => expect(mocked.verifyPinReset).toHaveBeenCalledWith(ADIL.email, '246810'));
-    await typeDigits('730518');
-    await typeDigits('730518');
+    await createPin('730518');
     await waitFor(() => expect(status()).toBe('signedIn'));
     expect(mocked.completePinReset).toHaveBeenCalledWith('reset-1', '730518');
   });
@@ -399,10 +574,8 @@ it('aucun code ni mot de passe dans le stockage sécurisé après les parcours',
   mocked.setPin.mockResolvedValue(tokens());
   await start();
   await waitFor(() => expect(status()).toBe('mustSetPin'));
-  await typeDigits('87654321');
-  await fireEvent.press(screen.getByTestId('pin-setup-current-submit'));
-  await typeDigits('730518');
-  await typeDigits('730518');
+  await enterLegacyPassword('87654321');
+  await createPin('730518');
   await waitFor(() => expect(status()).toBe('signedIn'));
   const stored = [...secureStore.values()].join('|');
   expect(stored).not.toContain('730518');
@@ -425,7 +598,7 @@ describe('session devenue invalide pendant l’utilisation', () => {
     mocked.unlock.mockResolvedValue(tokens());
     await start();
     await waitFor(() => screen.getByTestId('lock-gate'));
-    await typeDigits('730518');
+    await enterLockPin('730518');
     await waitFor(() => expect(status()).toBe('signedIn'));
     [mocked.unlock, mocked.login, mocked.setTokens, clearCache as jest.Mock].forEach((m) => m.mockClear());
   }
@@ -447,7 +620,7 @@ describe('session devenue invalide pendant l’utilisation', () => {
     await unlockedApp();
     await expireSession();
     mocked.login.mockResolvedValue(tokens());
-    await typeDigits('730518');
+    await enterLockPin('730518');
     await waitFor(() => expect(status()).toBe('signedIn'));
     expect(mocked.unlock).not.toHaveBeenCalled();
     expect(mocked.login).toHaveBeenCalledWith(ADIL.email, '730518');
@@ -455,7 +628,7 @@ describe('session devenue invalide pendant l’utilisation', () => {
     expect(screen.queryByTestId('login-email')).toBeNull();
   });
 
-  it('pendant la création du code (mustSetPin) : retour à l’écran de connexion, jamais au verrou à 6 chiffres', async () => {
+  it('pendant la création du code (mustSetPin) : retour à l’écran de connexion, jamais au verrou', async () => {
     mocked.loadStoredTokens.mockResolvedValue({ accessToken: 'a', refreshToken: 'r' });
     mocked.getAuthSession.mockResolvedValue({ ...ADIL, mustSetPin: true });
     await start();

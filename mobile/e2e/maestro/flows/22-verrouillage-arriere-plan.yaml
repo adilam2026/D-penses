@@ -1,11 +1,20 @@
 appId: com.depenses.mobile
 ---
-# Parcours 22 — Verrouillage après passage en arrière-plan
-# Retour après 15 s ou plus : écran verrouillé (prénom, code), puis
-# déverrouillage par le code. Retour avant 15 s : aucun code demandé.
+# Parcours 22 — Fenêtre de déverrouillage de 60 minutes
+# Règle : après une saisie correcte du code, l'application reste
+# déverrouillée 60 minutes à compter de CETTE saisie (fenêtre fixe, jamais
+# repoussée par l'utilisation ni par un retour au premier plan).
+#
+# Ce flow vérifie sur appareil réel que l'ancien verrouillage à 15 s a
+# disparu : retours après ~17 s puis immédiat -> aucun code demandé.
+# Les échéances 20 / 59 / 60 / 61 min, la fenêtre fixe et les horloges
+# manipulées sont couvertes par les tests Jest à horloge simulée
+# (src/auth/__tests__/AuthFlow.test.tsx) : attendre 60 minutes réelles en CI
+# n'apporterait rien de plus. Le redémarrage verrouillé est couvert par le
+# parcours 23.
 - runFlow: common/login.yaml
 
-# Plus de 15 s en arrière-plan -> code obligatoire.
+# Plus de 15 s en arrière-plan (ancienne règle) -> toujours pas de code.
 - pressKey: Home
 - extendedWaitUntil:
     visible:
@@ -14,26 +23,12 @@ appId: com.depenses.mobile
     optional: true
 - launchApp:
     stopApp: false
-- assertVisible:
-    id: "lock-screen"
-- assertVisible:
-    id: "lock-name"
-- assertVisible:
-    text: "Code oublié ?"
-- assertVisible:
-    text: "Changer d'utilisateur"
-- assertNotVisible:
-    text: "${E2E_EMAIL}"
-- runFlow:
-    file: common/enter-digits.yaml
-    env:
-      DIGITS: ${E2E_PIN}
 - assertNotVisible:
     id: "lock-screen"
 - assertVisible:
     text: "MES COMPTES"
 
-# Retour immédiat (moins de 15 s) -> pas de code.
+# Retour immédiat -> pas de code.
 - pressKey: Home
 - launchApp:
     stopApp: false

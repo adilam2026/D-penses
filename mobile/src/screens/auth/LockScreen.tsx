@@ -3,8 +3,8 @@ import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../auth/AuthContext';
 import { ApiError } from '../../api/client';
-import { PIN_LENGTH } from '../../auth/pinRules';
-import { PinDots, PinPad } from '../../ui/PinPad';
+import { isValidPinLength, PIN_MAX_LENGTH } from '../../auth/pinRules';
+import { PinInput, PinLengthHint } from '../../ui/PinInput';
 import { ForgotPinFlow } from './ForgotPinFlow';
 import { colors, spacing } from '../../ui/theme';
 import { AuthHeader } from './AuthHeader';
@@ -12,9 +12,10 @@ import { authStyles, initialOf } from './authStyles';
 
 /**
  * Écran verrouillé : Finance Maison (discret), initiale + prénom (jamais
- * l'email), ○○○○○○, pavé numérique, « Code oublié ? », « Changer
- * d'utilisateur » — on déverrouille, on ne se reconnecte pas. Le code est vérifié
- * par le serveur à 6 chiffres saisis, puis effacé de la mémoire.
+ * l'email), champ de code au clavier numérique natif, « Code oublié ? »,
+ * « Changer d'utilisateur » — on déverrouille, on ne se reconnecte pas. Code
+ * de 4 ou 6 chiffres : aucune validation automatique, « Valider » actif à 4
+ * et 6 chiffres. Le code est vérifié par le serveur, puis effacé de la mémoire.
  */
 export function LockScreen() {
   const { profile, profiles, unlock, switchUser } = useAuth();
@@ -23,13 +24,15 @@ export function LockScreen() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  async function onChange(next: string) {
-    setValue(next);
-    if (next.length < PIN_LENGTH) return;
+  const canSubmit = !busy && isValidPinLength(value);
+
+  async function submit() {
+    if (!canSubmit) return;
+    const pin = value;
     setBusy(true);
     setError(null);
     try {
-      await unlock(next);
+      await unlock(pin);
     } catch (err) {
       setError(err instanceof ApiError && err.status < 500 ? err.message : 'Vérification impossible — vérifiez votre connexion.');
     } finally {
@@ -52,13 +55,24 @@ export function LockScreen() {
           <Text style={authStyles.name} testID="lock-name">
             {profile?.firstName ?? ''}
           </Text>
-          <PinDots length={PIN_LENGTH} filled={value.length} />
-          {error ? (
-            <Text style={[authStyles.error, styles.error]} testID="lock-error">
-              {error}
-            </Text>
-          ) : null}
-          {busy ? <ActivityIndicator style={authStyles.busy} color={colors.primary} /> : <PinPad value={value} onChange={onChange} maxLength={PIN_LENGTH} />}
+          <View style={styles.pinBlock}>
+            <PinInput value={value} onChange={setValue} maxLength={PIN_MAX_LENGTH} onSubmit={submit} editable={!busy} accessibilityLabel="Votre code" />
+            <PinLengthHint length={value.length} />
+            {error ? (
+              <Text style={[authStyles.error, styles.error]} testID="lock-error">
+                {error}
+              </Text>
+            ) : null}
+            <TouchableOpacity
+              style={[authStyles.button, !canSubmit && authStyles.buttonDisabled]}
+              disabled={!canSubmit}
+              onPress={submit}
+              accessibilityState={{ disabled: !canSubmit }}
+              testID="lock-submit"
+            >
+              {busy ? <ActivityIndicator color={colors.textOnPrimary} /> : <Text style={authStyles.buttonText}>Valider</Text>}
+            </TouchableOpacity>
+          </View>
           <View style={styles.links}>
             {profile ? (
               <TouchableOpacity onPress={() => setMode('forgot')} testID="lock-forgot">
@@ -111,6 +125,7 @@ export function LockScreen() {
 const styles = StyleSheet.create({
   screen: { justifyContent: 'flex-start', paddingTop: spacing.xxl },
   center: { flexGrow: 1, alignItems: 'center', justifyContent: 'center' },
-  error: { marginBottom: spacing.sm },
+  error: { marginTop: spacing.sm },
+  pinBlock: { alignSelf: 'stretch', marginTop: spacing.md },
   links: { marginTop: spacing.lg, alignItems: 'center' },
 });

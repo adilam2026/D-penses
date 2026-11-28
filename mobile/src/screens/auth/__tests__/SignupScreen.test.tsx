@@ -23,21 +23,31 @@ beforeEach(() => {
   jest.clearAllMocks();
 });
 
-async function typeDigits(digits: string) {
-  for (const d of digits) await fireEvent.press(screen.getByTestId(`pin-key-${d}`));
+async function enterNewPin(digits: string) {
+  await fireEvent.changeText(screen.getByTestId('create-pin-input-create'), digits);
+  await fireEvent.press(screen.getByTestId('create-pin-submit'));
 }
 
-async function fillAndSubmit(pin = '482913', confirm = pin) {
+async function confirmPin(digits: string) {
+  await fireEvent.changeText(screen.getByTestId('create-pin-input-confirm'), digits);
+  await fireEvent.press(screen.getByTestId('create-pin-submit'));
+}
+
+async function goToPin() {
   await render(<SignupScreen />);
   await fireEvent.changeText(screen.getByPlaceholderText('Prénom'), 'Test');
   await fireEvent.changeText(screen.getByPlaceholderText('Nom'), 'User');
   await fireEvent.changeText(screen.getByPlaceholderText('Email'), 'test.user@example.com');
   await fireEvent.press(screen.getByTestId('signup-continue'));
-  await typeDigits(pin);
-  await typeDigits(confirm);
 }
 
-it('plus de mot de passe : champ absent, le code à 6 chiffres est créé puis confirmé sur le pavé numérique', async () => {
+async function fillAndSubmit(pin = '482913', confirm = pin) {
+  await goToPin();
+  await enterNewPin(pin);
+  await confirmPin(confirm);
+}
+
+it('plus de mot de passe : champ absent, le code à 6 chiffres est créé puis confirmé au clavier natif', async () => {
   mockSignUp.mockResolvedValue(undefined);
   await render(<SignupScreen />);
   expect(screen.queryByPlaceholderText(/Mot de passe/)).toBeNull();
@@ -45,29 +55,58 @@ it('plus de mot de passe : champ absent, le code à 6 chiffres est créé puis c
   await fireEvent.changeText(screen.getByPlaceholderText('Nom'), 'User');
   await fireEvent.changeText(screen.getByPlaceholderText('Email'), 'test.user@example.com');
   await fireEvent.press(screen.getByTestId('signup-continue'));
-  expect(screen.getByText('Créez votre code à 6 chiffres')).toBeTruthy();
-  await typeDigits('482913');
+  expect(screen.getByText('Créez votre code')).toBeTruthy();
+  expect(screen.getByTestId('create-pin-input-create').props.secureTextEntry).toBe(true);
+  expect(screen.getByTestId('create-pin-input-create').props.keyboardType).toBe('number-pad');
+  expect(screen.queryByTestId('pin-pad')).toBeNull();
+  await enterNewPin('482913');
   expect(screen.getByText('Confirmez votre code')).toBeTruthy();
-  await typeDigits('482913');
+  await confirmPin('482913');
   await waitFor(() => expect(mockSignUp).toHaveBeenCalledWith('test.user@example.com', '482913', 'Test', 'User'));
+});
+
+it('code à 4 chiffres créé puis confirmé', async () => {
+  mockSignUp.mockResolvedValue(undefined);
+  await goToPin();
+  await enterNewPin('4829');
+  // Confirmation : exactement la longueur choisie (4).
+  expect(screen.getByTestId('create-pin-input-confirm').props.maxLength).toBe(4);
+  await confirmPin('4829');
+  await waitFor(() => expect(mockSignUp).toHaveBeenCalledWith('test.user@example.com', '4829', 'Test', 'User'));
+});
+
+it('création : Valider actif à 4 et 6 chiffres seulement (5 refusé), aucune validation automatique', async () => {
+  await goToPin();
+  const disabled = () => screen.getByTestId('create-pin-submit').props.accessibilityState?.disabled;
+  for (const [text, isDisabled] of [['', true], ['482', true], ['4829', false], ['48291', true], ['482913', false]] as const) {
+    await fireEvent.changeText(screen.getByTestId('create-pin-input-create'), text);
+    expect(disabled()).toBe(isDisabled);
+  }
+  expect(screen.getByTestId('create-pin-create')).toBeTruthy();
+});
+
+it('confirmation d’une autre longueur impossible : Valider inactif tant que la longueur diffère', async () => {
+  await goToPin();
+  await enterNewPin('482913');
+  const disabled = () => screen.getByTestId('create-pin-submit').props.accessibilityState?.disabled;
+  await fireEvent.changeText(screen.getByTestId('create-pin-input-confirm'), '4829');
+  expect(disabled()).toBe(true);
+  await fireEvent.changeText(screen.getByTestId('create-pin-input-confirm'), '482913');
+  expect(disabled()).toBe(false);
 });
 
 it('codes différents : rien n’est envoyé, on recommence la création', async () => {
   await fillAndSubmit('482913', '482914');
   expect(mockSignUp).not.toHaveBeenCalled();
   expect(screen.getByText('Les deux codes ne correspondent pas. Recommencez.')).toBeTruthy();
-  expect(screen.getByText('Créez votre code à 6 chiffres')).toBeTruthy();
+  expect(screen.getByText('Créez votre code')).toBeTruthy();
 });
 
-it('code trivial refusé immédiatement (123456)', async () => {
-  await render(<SignupScreen />);
-  await fireEvent.changeText(screen.getByPlaceholderText('Prénom'), 'Test');
-  await fireEvent.changeText(screen.getByPlaceholderText('Nom'), 'User');
-  await fireEvent.changeText(screen.getByPlaceholderText('Email'), 'test.user@example.com');
-  await fireEvent.press(screen.getByTestId('signup-continue'));
-  await typeDigits('123456');
+it.each(['123456', '111111', '654321', '1234', '1111', '4321', '0123', '9876'])('code trivial refusé immédiatement (%s)', async (pin) => {
+  await goToPin();
+  await enterNewPin(pin);
   expect(screen.getByTestId('create-pin-error')).toBeTruthy();
-  expect(screen.getByText('Créez votre code à 6 chiffres')).toBeTruthy();
+  expect(screen.getByTestId('create-pin-create')).toBeTruthy();
   expect(mockSignUp).not.toHaveBeenCalled();
 });
 

@@ -27,6 +27,7 @@ import { SavingsSubaccountsScreen } from '../screens/SavingsSubaccountsScreen';
 import { CreateSubaccountScreen } from '../screens/CreateSubaccountScreen';
 import { CategoriesScreen } from '../screens/CategoriesScreen';
 import { SettingsScreen } from '../screens/SettingsScreen';
+import { ChangePinScreen } from '../screens/ChangePinScreen';
 import { GuideScreen } from '../screens/GuideScreen';
 import { ResetDataScreen } from '../screens/ResetDataScreen';
 import { RootTabs } from './RootTabs';
@@ -104,6 +105,7 @@ export function RootNavigator() {
       <Stack.Screen name="CreateSubaccount" component={CreateSubaccountScreen} />
       <Stack.Screen name="Categories" component={CategoriesScreen} />
       <Stack.Screen name="Settings" component={SettingsScreen} />
+      <Stack.Screen name="ChangePin" component={ChangePinScreen} />
       <Stack.Screen name="Guide" component={GuideScreen} />
       <Stack.Screen name="ResetData" component={ResetDataScreen} />
       <Stack.Screen name="Placeholder" component={PlaceholderRoute} />

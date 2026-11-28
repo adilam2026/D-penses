@@ -38,7 +38,7 @@ export class MailerService {
         ? {
             subject: 'Réinitialisation de votre code Finance Maison',
             intro: 'Votre code de réinitialisation est :',
-            usage: "Saisissez ce code dans l'application pour définir un nouveau code personnel à 6 chiffres. Ce code expire dans 15 minutes.",
+            usage: "Saisissez ce code dans l'application pour définir un nouveau code personnel de 4 ou 6 chiffres. Ce code expire dans 15 minutes.",
           }
         : {
             subject: 'Votre code de vérification',

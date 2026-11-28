@@ -11,7 +11,7 @@ import { ChoiceSheet } from '../ui/ChoiceSheet';
 
 /**
  * Application → Paramètres (§14) — volontairement minimal : nom du foyer,
- * devise, éléments de session pertinents. "Ne crée pas une dizaine de
+ * devise, éléments de session pertinents, Sécurité (modifier mon code d'accès). "Ne crée pas une dizaine de
  * réglages artificiels" (spec) : aucun réglage inventé.
  */
 export function SettingsScreen() {
@@ -97,6 +97,17 @@ export function SettingsScreen() {
           ) : null}
         </>
       )}
+
+      <Text style={styles.sectionLabel}>SÉCURITÉ</Text>
+      <View style={styles.card}>
+        <TouchableOpacity style={styles.row} onPress={() => navigation.navigate('ChangePin')} testID="settings-change-pin-row">
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+            <Ionicons name="keypad-outline" size={18} color={colors.textSecondary} />
+            <Text style={styles.rowLabel}>Modifier mon code d'accès</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={16} color={colors.textPlaceholder} />
+        </TouchableOpacity>
+      </View>
 
       <ChoiceSheet
         visible={monthStartOpen}

@@ -41,7 +41,7 @@ export class ApiError extends Error {
 }
 
 /**
- * Le serveur exige la création du code à 6 chiffres (403 PIN_SETUP_REQUIRED) :
+ * Le serveur exige la création du code personnel (403 PIN_SETUP_REQUIRED) :
  * l'AuthProvider s'y abonne pour basculer immédiatement sur cet écran.
  */
 let pinSetupRequiredHandler: (() => void) | null = null;
@@ -170,7 +170,7 @@ export const resendEmailOtp = (email: string) =>
 export interface AuthResultApi {
   accessToken: string;
   refreshToken: string;
-  /** true = ancien mot de passe : création du code à 6 chiffres obligatoire. */
+  /** true = ancien mot de passe : création du code personnel obligatoire. */
   mustSetPin: boolean;
   user: { id: string; firstName: string };
 }
@@ -196,6 +196,9 @@ export const getAuthSession = (): Promise<AuthSessionApi> => apiFetch('/auth/ses
 
 export const setPin = (currentCredential: string, newPin: string): Promise<AuthResultApi> =>
   apiFetch('/auth/pin', { method: 'POST', body: { currentCredential, newPin } });
+
+/** « Modifier mon code » — vérifie le code actuel côté serveur (401 INVALID_PIN si incorrect, jamais rejoué). */
+export const verifyPin = (pin: string): Promise<{ valid: true }> => apiFetch('/auth/pin/verify', { method: 'POST', body: { pin } });
 
 export const requestPinReset = (email: string): Promise<{ sent: true }> =>
   apiFetch('/auth/pin-reset/request', { method: 'POST', body: { email }, withAuth: false });

@@ -44,30 +44,38 @@ dans l'ordre du cahier des charges de la recette :
 | `19-objectifs.yaml` | Objectifs (défini depuis une carte Épargne) |
 | `20-drawer-navigation.yaml` | Menu ☰ / navigation |
 | `21-logout-login.yaml` | Déconnexion puis reconnexion (personne connue : prénom + code) |
-| `22-verrouillage-arriere-plan.yaml` | Arrière-plan ≥ 15 s -> code ; < 15 s -> pas de code |
+| `22-verrouillage-arriere-plan.yaml` | Fenêtre de 60 min : retours après ~17 s et immédiat -> aucun code (l'ancienne règle des 15 s a disparu ; échéances 20/59/60/61 min couvertes par Jest) |
 | `23-redemarrage-verrouille.yaml` | Application fermée puis rouverte -> verrouillée, code, navigation |
 
 Hors suite standard : `transition/24-transition-ancien-mot-de-passe.yaml`
-(ancien mot de passe numérique -> code à 6 chiffres). Il REMPLACE le
-credential du compte utilisé : à lancer uniquement explicitement, avec un
-compte de test dédié (`E2E_TRANSITION_EMAIL`, `E2E_LEGACY_PASSWORD`,
+(ancien mot de passe numérique -> code personnel de 4 ou 6 chiffres). Il
+REMPLACE le credential du compte utilisé : à lancer uniquement explicitement,
+avec un compte de test dédié (`E2E_TRANSITION_EMAIL`, `E2E_LEGACY_PASSWORD`,
 `E2E_NEW_PIN` fournis par des secrets).
+
+Hors suite standard : `securite/25-modifier-code-aller-retour.yaml`
+(Paramètres > Sécurité > Modifier mon code d'accès, sans email : 6 -> 4
+chiffres puis retour 4 -> 6). Il MODIFIE le code du compte utilisé : à lancer
+uniquement explicitement, avec un compte de test dédié (`E2E_EMAIL`,
+`E2E_PIN`, `E2E_ALT_PIN` = 4 chiffres non triviaux, fournis par des secrets),
+jamais avec le compte démo partagé.
 
 `flows/common/login.yaml` est un sous-flow réutilisable (appelé via
 `runFlow` par chaque flow ci-dessus) : `launchApp: clearState: true`, email
-`${E2E_EMAIL}`, puis code à 6 chiffres `${E2E_PIN}` saisi sur le pavé
-numérique de l'application (`flows/common/enter-digits.yaml`, touche par
-touche `pin-key-0..9` — jamais de champ mot de passe ni de clavier système).
-Validation automatique au 6e chiffre. Si le serveur exige la création du
+`${E2E_EMAIL}`, puis code `${E2E_PIN}` (4 ou 6 chiffres) saisi au clavier
+numérique natif dans le champ masqué `pin-input`, puis « Valider »
+(`flows/common/enter-pin.yaml` : `tapOn` du champ, `inputText`,
+`hideKeyboard`, `tapOn` du bouton). Aucune validation automatique : avec un
+code de 4 OU 6 chiffres, « Valider » n'est actif qu'à 4 et 6 chiffres. Si le serveur exige la création du
 code (ancien mot de passe), `flows/common/pin-setup-if-required.yaml` crée
 et confirme le code. `clearState` garantit que chaque flow repart d'une app
 fraîchement installée (aucune session ni personne mémorisée), donc reste
 rejouable isolément (pas de dépendance entre flows).
 
-### Compte démo et code à 6 chiffres
+### Compte démo et code personnel
 
 - `E2E_EMAIL` : `demo@finance-maison.local` (fixé dans le workflow).
-- `E2E_PIN` : code à 6 chiffres du compte démo, **secret GitHub** (jamais
+- `E2E_PIN` : code personnel du compte démo (aujourd'hui 6 chiffres — le contrôle du secret dans `android-e2e.yml` exige encore 6 chiffres), **secret GitHub** (jamais
   dans Git), lu par `android-e2e.yml` et `railway-verify.yml`.
 - Passage initial du compte démo à son code (une seule fois, après le
   déploiement du code à 6 chiffres) : `railway-verify.yml` avec l'entrée
@@ -83,13 +91,20 @@ strictement plus fiable (ex. nom de compte, libellé de catégorie fixe du
 jeu de données de démonstration). Les testID ajoutés spécifiquement pour
 cette recette (aucun impact visuel, aucune modification de design) :
 
-- connexion : `login-email`, `login-continue`, `login-toggle-legacy`
-  (ancien mot de passe 8/9 chiffres, transition uniquement), `login-submit`
-  (uniquement dans ce mode transition), `login-signup-link`, `login-forgot`
-- pavé numérique : `pin-pad`, `pin-key-0` … `pin-key-9`, `pin-key-del`,
-  `pin-dots` ; création du code : `create-pin-create`, `create-pin-confirm`
-- écran verrouillé : `lock-screen`, `lock-name`, `lock-forgot`,
-  `lock-switch-user`
+- connexion : `login-email`, `login-continue`, `pin-input` (champ du code,
+  clavier numérique natif), `login-submit` (« Valider », ou « Se connecter »
+  en mode ancien mot de passe), `login-toggle-legacy` (transition
+  uniquement), `login-signup-link`, `login-forgot`
+- création du code : `create-pin-create`, `create-pin-confirm`,
+  `create-pin-input-create`, `create-pin-input-confirm`, `create-pin-submit`
+- écran verrouillé : `lock-screen`, `lock-name`, `pin-input`, `lock-submit`,
+  `lock-forgot`, `lock-switch-user`
+- Paramètres > Sécurité : `settings-change-pin-row` ; modifier mon code :
+  `change-pin-current-input`, `change-pin-current-submit`,
+  `change-pin-error`, `change-pin-success`, `change-pin-finish`
+- « Code oublié ? » (inchangé) : le code reçu par EMAIL se saisit encore sur
+  le pavé de l'application (`pin-pad`, `pin-key-0` … `pin-key-9`) ; le
+  nouveau code personnel, lui, passe par `create-pin-input-*`
 - `menu-row-<slug>` (une entrée par ligne du menu ☰, ex. `menu-row-comptes`,
   `menu-row-deconnexion`) et `menu-close`
 - `transaction-row-<slug(libellé)>` sur les lignes d'historique de compte et

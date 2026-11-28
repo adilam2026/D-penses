@@ -1,5 +1,5 @@
 import { IsEmail, IsString, Matches, MinLength } from 'class-validator';
-import { PIN_PATTERN } from '../pin.util';
+import { PIN_FORMAT_MESSAGE, PIN_PATTERN } from '../pin.util';
 
 // Corrections UI/UX finales §17 — messages explicites en français pour
 // chaque cas de validation (jamais le message par défaut class-validator en
@@ -8,8 +8,8 @@ export class SignupDto {
   @IsEmail({}, { message: 'Adresse email invalide' })
   email!: string;
 
-  /** Code personnel : exactement 6 chiffres (plus de mot de passe à l'inscription). */
-  @Matches(PIN_PATTERN, { message: 'Le code doit contenir exactement 6 chiffres' })
+  /** Code personnel : 4 ou 6 chiffres (plus de mot de passe à l'inscription). */
+  @Matches(PIN_PATTERN, { message: PIN_FORMAT_MESSAGE })
   password!: string;
 
   @IsString({ message: 'Le prénom est obligatoire' })

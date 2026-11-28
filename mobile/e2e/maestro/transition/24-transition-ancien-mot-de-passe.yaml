@@ -1,6 +1,6 @@
 appId: com.depenses.mobile
 ---
-# Parcours 24 — Transition ancien mot de passe numérique -> code à 6 chiffres
+# Parcours 24 — Transition ancien mot de passe numérique -> code personnel (4 ou 6 chiffres)
 #
 # HORS SUITE STANDARD (dossier transition/, jamais lancé par
 # `maestro test .../flows`) : ce parcours REMPLACE le credential du compte
@@ -20,11 +20,11 @@ appId: com.depenses.mobile
 - tapOn:
     id: "login-toggle-legacy"
 - runFlow:
-    file: ../flows/common/enter-digits.yaml
+    file: ../flows/common/enter-pin.yaml
     env:
       DIGITS: ${E2E_LEGACY_PASSWORD}
-- tapOn:
-    id: "login-submit"
+      INPUT_ID: "pin-input"
+      SUBMIT_ID: "login-submit"
 - assertVisible:
     id: "create-pin-create"
 - runFlow:

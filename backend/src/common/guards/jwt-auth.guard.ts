@@ -21,7 +21,7 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
   }
 
   /**
-   * Tant que le code à 6 chiffres n'est pas défini (ancien mot de passe), le
+   * Tant que le code personnel n'est pas défini (ancien mot de passe), le
    * serveur refuse toute route hors @AllowPinSetup() : une session existante
    * ou une ancienne version de l'application ne permet jamais de continuer
    * indéfiniment avec l'ancien mot de passe.
@@ -30,7 +30,7 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
     const authenticated = super.handleRequest<TUser>(err, user, info, context);
     const allowed = this.reflector.getAllAndOverride<boolean>(ALLOW_PIN_SETUP_KEY, [context.getHandler(), context.getClass()]);
     if ((authenticated as AuthenticatedUser | undefined)?.pinRequired && !allowed) {
-      throw new ForbiddenException({ message: 'Créez votre code à 6 chiffres pour continuer', code: 'PIN_SETUP_REQUIRED' });
+      throw new ForbiddenException({ message: 'Créez votre code personnel pour continuer', code: 'PIN_SETUP_REQUIRED' });
     }
     return authenticated;
   }

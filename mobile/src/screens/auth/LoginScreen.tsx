@@ -4,8 +4,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { useAuth } from '../../auth/AuthContext';
 import { ApiError } from '../../api/client';
-import { PinDots, PinPad } from '../../ui/PinPad';
-import { PIN_LENGTH } from '../../auth/pinRules';
+import { PinInput, PinLengthHint } from '../../ui/PinInput';
+import { isValidPinLength, PIN_MAX_LENGTH } from '../../auth/pinRules';
 import { colors, fontFamily, spacing } from '../../ui/theme';
 import { AuthHeader } from './AuthHeader';
 import { authStyles, initialOf } from './authStyles';
@@ -16,20 +16,22 @@ const LEGACY_MAX = 12;
 
 /**
  * Première connexion sur l'appareil (ou « Autre compte ») : email, puis code
- * saisi sur le pavé numérique. Les personnes déjà connues de l'appareil sont
+ * (4 ou 6 chiffres) au clavier numérique natif, validé par « Valider ». Les personnes déjà connues de l'appareil sont
  * proposées par leur prénom (écran verrouillé, sans retaper l'email).
  */
 export function LoginScreen() {
   const { signIn, profiles, switchUser } = useAuth();
   const navigation = useNavigation<any>();
   const [step, setStep] = useState<'email' | 'credential'>('email');
-  // 'pin' (fonctionnement normal) : validation automatique au 6e chiffre.
+  // 'pin' (fonctionnement normal) : code de 4 ou 6 chiffres + « Valider » (aucune validation automatique).
   // 'legacy' (transition) : ancien mot de passe de longueur variable + « Se connecter ».
   const [mode, setMode] = useState<'pin' | 'legacy'>('pin');
   const [email, setEmail] = useState('');
   const [credential, setCredential] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  const canSubmit = !loading && (mode === 'pin' ? isValidPinLength(credential) : credential.length >= LEGACY_MIN);
 
   async function submit(value: string) {
     setError(null);
@@ -135,44 +137,36 @@ export function LoginScreen() {
                   <Text style={styles.changeEmail}>Modifier</Text>
                 </TouchableOpacity>
               </View>
-              <PinDots
-                length={mode === 'pin' ? PIN_LENGTH : Math.max(LEGACY_MIN, credential.length)}
-                filled={credential.length}
+              <PinInput
+                // Remonté au changement de mode : champ vide, clavier rouvert.
+                key={mode}
+                value={credential}
+                onChange={setCredential}
+                maxLength={mode === 'pin' ? PIN_MAX_LENGTH : LEGACY_MAX}
+                onSubmit={() => canSubmit && submit(credential)}
+                editable={!loading}
+                accessibilityLabel={mode === 'pin' ? 'Votre code' : 'Ancien mot de passe'}
+                placeholder={mode === 'pin' ? '••••' : '••••••••'}
               />
+              {mode === 'pin' ? <PinLengthHint length={credential.length} /> : null}
               {error ? (
                 <Text style={authStyles.error} testID="login-error">
                   {error}
                 </Text>
               ) : null}
-            </View>
-
-            <View style={authStyles.padArea}>
-              {mode === 'pin' ? (
-                loading ? (
-                  <ActivityIndicator style={authStyles.busy} color={colors.primary} />
+              <TouchableOpacity
+                style={[authStyles.button, styles.submit, !canSubmit && authStyles.buttonDisabled]}
+                onPress={() => submit(credential)}
+                disabled={!canSubmit}
+                accessibilityState={{ disabled: !canSubmit }}
+                testID="login-submit"
+              >
+                {loading ? (
+                  <ActivityIndicator color={colors.textOnPrimary} />
                 ) : (
-                  <PinPad
-                    value={credential}
-                    onChange={(next) => {
-                      setCredential(next);
-                      if (next.length === PIN_LENGTH) submit(next);
-                    }}
-                    maxLength={PIN_LENGTH}
-                  />
-                )
-              ) : (
-                <>
-                  <PinPad value={credential} onChange={setCredential} maxLength={LEGACY_MAX} disabled={loading} />
-                  <TouchableOpacity
-                    style={[authStyles.button, credential.length < LEGACY_MIN && authStyles.buttonDisabled]}
-                    onPress={() => submit(credential)}
-                    disabled={loading || credential.length < LEGACY_MIN}
-                    testID="login-submit"
-                  >
-                    {loading ? <ActivityIndicator color={colors.textOnPrimary} /> : <Text style={authStyles.buttonText}>Se connecter</Text>}
-                  </TouchableOpacity>
-                </>
-              )}
+                  <Text style={authStyles.buttonText}>{mode === 'pin' ? 'Valider' : 'Se connecter'}</Text>
+                )}
+              </TouchableOpacity>
             </View>
 
             <View style={authStyles.links}>
@@ -188,7 +182,7 @@ export function LoginScreen() {
                 testID="login-toggle-legacy"
               >
                 <Text style={authStyles.linkSubtle}>
-                  {mode === 'pin' ? 'Première connexion avec votre ancien mot de passe ?' : 'Utiliser mon code à 6 chiffres'}
+                  {mode === 'pin' ? 'Première connexion avec votre ancien mot de passe ?' : 'Utiliser mon code personnel'}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -203,4 +197,5 @@ const styles = StyleSheet.create({
   emailRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.xs, maxWidth: '100%' },
   emailText: { flexShrink: 1, fontSize: 13, fontFamily: fontFamily.sans, color: colors.textSecondary },
   changeEmail: { fontSize: 13, fontFamily: fontFamily.sansBold, color: colors.primary },
+  submit: { alignSelf: 'stretch' },
 });

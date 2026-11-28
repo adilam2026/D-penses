@@ -1,12 +1,19 @@
 import { IsEmail, IsString, Matches, MaxLength } from 'class-validator';
-import { PIN_PATTERN } from '../pin.util';
+import { PIN_FORMAT_MESSAGE, PIN_PATTERN } from '../pin.util';
 
-const PIN_MESSAGE = { message: 'Le code doit contenir exactement 6 chiffres' };
+const PIN_MESSAGE = { message: PIN_FORMAT_MESSAGE };
 
 export class UnlockDto {
   @IsString()
   refreshToken!: string;
 
+  @IsString()
+  @MaxLength(128)
+  pin!: string;
+}
+
+/** « Modifier mon code » — étape 1 : vérification du code actuel, côté serveur. */
+export class VerifyPinDto {
   @IsString()
   @MaxLength(128)
   pin!: string;

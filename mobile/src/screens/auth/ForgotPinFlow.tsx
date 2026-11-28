@@ -4,11 +4,13 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../auth/AuthContext';
 import { ApiError } from '../../api/client';
 import { maskEmail } from '../../auth/maskEmail';
-import { PIN_LENGTH } from '../../auth/pinRules';
 import { PinDots, PinPad } from '../../ui/PinPad';
 import { CreatePinSteps } from './CreatePinSteps';
 import { colors, spacing } from '../../ui/theme';
 import { authStyles } from './authStyles';
+
+/** Code de vérification reçu par email : toujours 6 chiffres (distinct du code personnel). */
+const OTP_LENGTH = 6;
 
 function messageOf(err: unknown, fallback: string): string {
   if (err instanceof ApiError) return err.status >= 500 ? fallback : err.message;
@@ -44,7 +46,7 @@ export function ForgotPinFlow({ initialEmail, onCancel }: { initialEmail?: strin
 
   async function onCode(next: string) {
     setCode(next);
-    if (next.length < PIN_LENGTH) return;
+    if (next.length < OTP_LENGTH) return;
     setBusy(true);
     setError(null);
     try {
@@ -114,14 +116,14 @@ export function ForgotPinFlow({ initialEmail, onCancel }: { initialEmail?: strin
             {step === 'code' && (
               <>
                 <Text style={authStyles.cardSubtitle}>Saisissez le code reçu à {masked}</Text>
-                <PinDots length={PIN_LENGTH} filled={code.length} testID="forgot-code-dots" />
+                <PinDots length={OTP_LENGTH} filled={code.length} testID="forgot-code-dots" />
                 {error ? <Text style={authStyles.error}>{error}</Text> : null}
               </>
             )}
           </View>
           {step === 'code' && (
             <View style={authStyles.padArea}>
-              {busy ? <ActivityIndicator style={authStyles.busy} color={colors.primary} /> : <PinPad value={code} onChange={onCode} maxLength={PIN_LENGTH} />}
+              {busy ? <ActivityIndicator style={authStyles.busy} color={colors.primary} /> : <PinPad value={code} onChange={onCode} maxLength={OTP_LENGTH} />}
             </View>
           )}
         </>

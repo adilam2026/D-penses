@@ -9,11 +9,11 @@ import { FakeMailer } from './support/fake-mailer';
 import { signupVerified } from './support/signup';
 
 /**
- * Code personnel à 6 chiffres : transition des anciens mots de passe,
- * déverrouillage serveur, blocage progressif des tentatives, « Code
- * oublié ? » et inscription directe avec un code.
+ * Code personnel (4 ou 6 chiffres) : transition des anciens mots de passe,
+ * déverrouillage serveur, blocage progressif des tentatives, « Modifier mon
+ * code », « Code oublié ? » et inscription directe avec un code.
  */
-describe('Finance Maison — code personnel à 6 chiffres', () => {
+describe('Finance Maison — code personnel (4 ou 6 chiffres)', () => {
   let app: INestApplication;
   let http: request.Agent;
   let mailer: FakeMailer;
@@ -23,6 +23,8 @@ describe('Finance Maison — code personnel à 6 chiffres', () => {
   const LEGACY_PASSWORD = '87654321';
   const PIN = '482913';
   const NEW_PIN = '730518';
+  const SHORT_PIN = '4829';
+  const SHORT_PIN_2 = '7391';
 
   beforeAll(async () => {
     mailer = new FakeMailer();
@@ -97,17 +99,120 @@ describe('Finance Maison — code personnel à 6 chiffres', () => {
       await http.post('/auth/refresh').send({ refreshToken: set.body.refreshToken }).expect(200);
     });
 
-    it('codes refusés : format autre que 6 chiffres et codes triviaux', async () => {
+    it('codes refusés : format autre que 4 ou 6 chiffres et codes triviaux (4 et 6 chiffres)', async () => {
       const { email } = await legacyUser();
       const { body } = await login(email, LEGACY_PASSWORD).expect(200);
-      for (const newPin of ['12345', '1234567', 'abcdef', '12 456']) {
-        await http.post('/auth/pin').set(bearer(body.accessToken)).send({ currentCredential: LEGACY_PASSWORD, newPin }).expect(400);
+      for (const newPin of ['123', '12345', '73051', '1234567', 'abcd', 'abcdef', '12 456']) {
+        const res = await http.post('/auth/pin').set(bearer(body.accessToken)).send({ currentCredential: LEGACY_PASSWORD, newPin }).expect(400);
+        expect(JSON.stringify(res.body.message)).toMatch(/4 ou 6 chiffres/);
       }
-      for (const newPin of ['000000', '111111', '999999', '123456', '654321', '012345', '987654', '345678']) {
+      for (const newPin of ['000000', '111111', '999999', '123456', '654321', '012345', '987654', '345678', '0000', '1111', '1234', '4321', '0123', '9876']) {
         const res = await http.post('/auth/pin').set(bearer(body.accessToken)).send({ currentCredential: LEGACY_PASSWORD, newPin }).expect(400);
         expect(res.body.message).toMatch(/trop simple/);
       }
       expect((await prisma.user.findUniqueOrThrow({ where: { email } })).pinSetAt).toBeNull();
+    });
+
+    it('transition vers un code à 4 chiffres : accepté, connexion et déverrouillage par ce code', async () => {
+      const { email } = await legacyUser('legacy-4');
+      const first = await login(email, LEGACY_PASSWORD).expect(200);
+      const set = await http.post('/auth/pin').set(bearer(first.body.accessToken)).send({ currentCredential: LEGACY_PASSWORD, newPin: SHORT_PIN }).expect(200);
+      expect(set.body.mustSetPin).toBe(false);
+      await http.post('/auth/unlock').send({ refreshToken: set.body.refreshToken, pin: SHORT_PIN }).expect(200);
+      await login(email, SHORT_PIN).expect(200);
+      await login(email, LEGACY_PASSWORD).expect(401);
+    });
+  });
+
+  describe('« Modifier mon code » (dans l’application, sans email)', () => {
+    const verify = (accessToken: string, pin: string) => http.post('/auth/pin/verify').set(bearer(accessToken)).send({ pin });
+    const change = (accessToken: string, currentCredential: string, newPin: string) =>
+      http.post('/auth/pin').set(bearer(accessToken)).send({ currentCredential, newPin });
+
+    it('vérification du code actuel côté serveur : bon code accepté, mauvais code refusé (INVALID_PIN), rien n’est modifié, aucun email', async () => {
+      const { email } = await pinUser('change-verify');
+      const { body } = await login(email, PIN).expect(200);
+      const sentBefore = mailer.sentCodes.get(email);
+      expect((await verify(body.accessToken, PIN).expect(200)).body).toEqual({ valid: true });
+      expect((await verify(body.accessToken, '000001').expect(401)).body.code).toBe('INVALID_PIN');
+      await verify('jeton-invalide', PIN).expect(401);
+      expect(mailer.sentCodes.get(email)).toBe(sentBefore);
+      expect(mailer.sentPurposes.get(email)).toBe('EMAIL_VERIFICATION');
+      // La vérification seule ne change ni le code ni les sessions.
+      await http.post('/auth/refresh').send({ refreshToken: body.refreshToken }).expect(200);
+      await login(email, PIN).expect(200);
+    });
+
+    it('6 -> 4 chiffres : enregistré, ancien code inutilisable, autres sessions révoquées, nouvelle session SANS reconnexion', async () => {
+      const { email } = await pinUser('change-6-4');
+      const deviceA = await login(email, PIN).expect(200);
+      const deviceB = await login(email, PIN).expect(200);
+      const sentBefore = mailer.sentCodes.get(email);
+
+      await verify(deviceA.body.accessToken, PIN).expect(200);
+      const changed = await change(deviceA.body.accessToken, PIN, SHORT_PIN).expect(200);
+      expect(changed.body).toEqual(expect.objectContaining({ mustSetPin: false, accessToken: expect.any(String), refreshToken: expect.any(String) }));
+
+      // Nouvelle session immédiatement utilisable : aucune reconnexion ni email.
+      await http.get('/me').set(bearer(changed.body.accessToken)).expect(200);
+      expect(mailer.sentCodes.get(email)).toBe(sentBefore);
+      expect(mailer.sentPurposes.get(email)).toBe('EMAIL_VERIFICATION');
+      // Toutes les anciennes sessions (cet appareil compris) sont révoquées.
+      for (const old of [deviceA, deviceB]) {
+        expect((await http.post('/auth/refresh').send({ refreshToken: old.body.refreshToken }).expect(401)).body.code).toBe('SESSION_INVALID');
+      }
+      await login(email, PIN).expect(401);
+      await login(email, SHORT_PIN).expect(200);
+      await http.post('/auth/unlock').send({ refreshToken: changed.body.refreshToken, pin: SHORT_PIN }).expect(200);
+    });
+
+    it('4 -> 6 chiffres : enregistré, puis connexion et déverrouillage par le code à 6 chiffres', async () => {
+      const email = uniqueEmail('change-4-6');
+      await signupVerified(http, mailer, email, SHORT_PIN, 'Lamiaa', 'Test');
+      const { body } = await login(email, SHORT_PIN).expect(200);
+      await verify(body.accessToken, SHORT_PIN).expect(200);
+      const changed = await change(body.accessToken, SHORT_PIN, NEW_PIN).expect(200);
+      await login(email, SHORT_PIN).expect(401);
+      await login(email, NEW_PIN).expect(200);
+      await http.post('/auth/unlock').send({ refreshToken: changed.body.refreshToken, pin: NEW_PIN }).expect(200);
+    });
+
+    it('4 -> 4 chiffres (autre code) accepté', async () => {
+      const email = uniqueEmail('change-4-4');
+      await signupVerified(http, mailer, email, SHORT_PIN, 'Lamiaa', 'Test');
+      const { body } = await login(email, SHORT_PIN).expect(200);
+      await change(body.accessToken, SHORT_PIN, SHORT_PIN_2).expect(200);
+      await login(email, SHORT_PIN_2).expect(200);
+    });
+
+    it('refus : code actuel faux (401), 5 chiffres, code trop simple ou identique à l’actuel (400) — le code reste inchangé', async () => {
+      const { email } = await pinUser('change-refus');
+      const { body } = await login(email, PIN).expect(200);
+      expect((await change(body.accessToken, '000001', SHORT_PIN).expect(401)).body.code).toBe('INVALID_CREDENTIAL');
+      await change(body.accessToken, PIN, '73051').expect(400);
+      expect((await change(body.accessToken, PIN, '1234').expect(400)).body.message).toMatch(/trop simple/);
+      expect((await change(body.accessToken, PIN, '111111').expect(400)).body.message).toMatch(/trop simple/);
+      expect((await change(body.accessToken, PIN, PIN).expect(400)).body.message).toMatch(/différent/);
+      // Rien n'a changé : l'ancien code fonctionne toujours, la session aussi.
+      await login(email, PIN).expect(200);
+      await http.post('/auth/refresh').send({ refreshToken: body.refreshToken }).expect(200);
+    });
+
+    it('tentatives incorrectes : vérification + changement comptent dans le même blocage que login/unlock', async () => {
+      const { email } = await pinUser('change-lock');
+      const { body } = await login(email, PIN).expect(200);
+      for (let i = 0; i < 3; i++) await verify(body.accessToken, '000001').expect(401);
+      for (let i = 0; i < 2; i++) await change(body.accessToken, '000001', SHORT_PIN).expect(401);
+      // 5 échecs : même le bon code actuel est refusé pendant le blocage.
+      expect((await verify(body.accessToken, PIN).expect(429)).body.code).toBe('TOO_MANY_ATTEMPTS');
+      expect((await change(body.accessToken, PIN, SHORT_PIN).expect(429)).body.code).toBe('TOO_MANY_ATTEMPTS');
+      await login(email, PIN).expect(429);
+    });
+
+    it('compte encore sur l’ancien mot de passe : vérification refusée (403 PIN_SETUP_REQUIRED, création du code d’abord)', async () => {
+      const { email } = await legacyUser('change-legacy');
+      const { body } = await login(email, LEGACY_PASSWORD).expect(200);
+      expect((await verify(body.accessToken, LEGACY_PASSWORD).expect(403)).body.code).toBe('PIN_SETUP_REQUIRED');
     });
   });
 
@@ -329,17 +434,35 @@ describe('Finance Maison — code personnel à 6 chiffres', () => {
       const res = await login(email, NEW_PIN).expect(200);
       expect(res.body.mustSetPin).toBe(false);
     });
+
+    it('nouveau code à 4 chiffres accepté ; 5 chiffres et code trivial refusés', async () => {
+      const { email } = await pinUser('reset-4');
+      const resetToken = await resetFlow(email);
+      await http.post('/auth/pin-reset/complete').send({ resetToken, newPin: '73051' }).expect(400);
+      await http.post('/auth/pin-reset/complete').send({ resetToken, newPin: '4321' }).expect(400);
+      await http.post('/auth/pin-reset/complete').send({ resetToken, newPin: SHORT_PIN }).expect(200);
+      await login(email, SHORT_PIN).expect(200);
+    });
   });
 
   describe('inscription', () => {
-    it('crée directement un code à 6 chiffres (8 caractères ou code trivial refusés)', async () => {
+    it('crée directement un code de 4 ou 6 chiffres (5 ou 8 caractères, code trivial refusés)', async () => {
       const email = uniqueEmail('signup');
       await http.post('/auth/signup').send({ email, password: '12345678', firstName: 'N', lastName: 'U' }).expect(400);
+      await http.post('/auth/signup').send({ email, password: '73051', firstName: 'N', lastName: 'U' }).expect(400);
       await http.post('/auth/signup').send({ email, password: '123456', firstName: 'N', lastName: 'U' }).expect(400);
       await http.post('/auth/signup').send({ email, password: PIN, firstName: 'N', lastName: 'U' }).expect(201);
       const verified = await http.post('/auth/verify-email-otp').send({ email, code: mailer.lastCodeFor(email) }).expect(200);
       expect(verified.body).toEqual(expect.objectContaining({ mustSetPin: false, user: expect.objectContaining({ firstName: 'N' }) }));
       expect((await prisma.user.findUniqueOrThrow({ where: { email } })).pinSetAt).not.toBeNull();
+    });
+
+    it('code à 4 chiffres accepté ; 1234 refusé (trop simple)', async () => {
+      const email = uniqueEmail('signup-4');
+      await http.post('/auth/signup').send({ email, password: '1234', firstName: 'N', lastName: 'U' }).expect(400);
+      await http.post('/auth/signup').send({ email, password: SHORT_PIN, firstName: 'N', lastName: 'U' }).expect(201);
+      await http.post('/auth/verify-email-otp').send({ email, code: mailer.lastCodeFor(email) }).expect(200);
+      await login(email, SHORT_PIN).expect(200);
     });
 
     it('un code de réinitialisation ne confirme jamais une adresse email', async () => {
@@ -367,10 +490,13 @@ describe('Finance Maison — code personnel à 6 chiffres', () => {
       const { body } = await login(email, LEGACY_PASSWORD).expect(200);
       await http.post('/auth/pin').set(bearer(body.accessToken)).send({ currentCredential: LEGACY_PASSWORD, newPin: NEW_PIN }).expect(200);
       await http.post('/auth/unlock').send({ refreshToken: 'x', pin: NEW_PIN }).expect(401);
+      const relog = await login(email, NEW_PIN).expect(200);
+      await http.post('/auth/pin/verify').set(bearer(relog.body.accessToken)).send({ pin: '24681357' }).expect(401);
+      await http.post('/auth/pin').set(bearer(relog.body.accessToken)).send({ currentCredential: NEW_PIN, newPin: SHORT_PIN_2 }).expect(200);
     } finally {
       spies.forEach((s) => s.mockRestore());
     }
     const all = lines.join('\n');
-    for (const secret of ['13572468', LEGACY_PASSWORD, NEW_PIN]) expect(all).not.toContain(secret);
+    for (const secret of ['13572468', LEGACY_PASSWORD, NEW_PIN, '24681357', SHORT_PIN_2]) expect(all).not.toContain(secret);
   });
 });

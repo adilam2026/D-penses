@@ -16,7 +16,7 @@ import { MailerService, EmailDeliveryError } from './mailer.service';
 import { SignupDto } from './dto/signup.dto';
 import { LoginDto } from './dto/login.dto';
 import { LoginAttemptsService } from './login-attempts.service';
-import { isTrivialPin, PIN_PATTERN } from './pin.util';
+import { isTrivialPin, PIN_FORMAT_MESSAGE, PIN_PATTERN } from './pin.util';
 import { otpCodes } from './otp-code.util';
 
 export interface AuthTokens {
@@ -26,7 +26,7 @@ export interface AuthTokens {
 
 /** Résultat d'une authentification : jetons + ce que le mobile doit savoir de l'utilisateur. */
 export interface AuthResult extends AuthTokens {
-  /** true = ancien mot de passe : l'application impose la création du code à 6 chiffres. */
+  /** true = ancien mot de passe : l'application impose la création du code personnel. */
   mustSetPin: boolean;
   user: { id: string; firstName: string };
 }
@@ -81,7 +81,7 @@ export class AuthService {
       throw new ConflictException('Un compte existe déjà avec cet email');
     }
 
-    // Le credential d'inscription est directement le code personnel à 6 chiffres.
+    // Le credential d'inscription est directement le code personnel (4 ou 6 chiffres).
     this.assertPinAcceptable(dto.password);
     const passwordHash = await bcrypt.hash(dto.password, BCRYPT_COST);
     const pinSetAt = new Date();
@@ -252,7 +252,7 @@ export class AuthService {
   }
 
   /**
-   * Connexion avec le code à 6 chiffres — ou, tant que la transition n'est
+   * Connexion avec le code (4 ou 6 chiffres) — ou, tant que la transition n'est
    * pas faite (pin_set_at NULL), avec l'ancien mot de passe : mustSetPin=true
    * et tout le reste de l'API répond 403 PIN_SETUP_REQUIRED jusqu'à la
    * création du code. Blocage par compte vérifié AVANT toute comparaison.
@@ -302,8 +302,26 @@ export class AuthService {
   }
 
   /**
-   * Définit (transition depuis l'ancien mot de passe) ou change le code à 6
-   * chiffres. Le credential actuel est TOUJOURS revérifié, avec le blocage
+   * « Modifier mon code » — étape 1 : vérifie le code ACTUEL de l'utilisateur
+   * connecté, côté serveur, sans email ni OTP. Même blocage par compte que
+   * login/unlock (un échec compte dans la série). Ne change rien d'autre :
+   * l'enregistrement final (POST /auth/pin) revérifie ce code.
+   */
+  async verifyPin(userId: string, pin: string): Promise<{ valid: true }> {
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    this.attempts.assertNotLocked(user);
+    const valid = await bcrypt.compare(pin, user.passwordHash);
+    if (!valid) {
+      await this.attempts.recordFailure(user.id);
+      throw new UnauthorizedException({ message: 'Code actuel incorrect', code: 'INVALID_PIN' });
+    }
+    await this.attempts.recordSuccess(user.id);
+    return { valid: true };
+  }
+
+  /**
+   * Définit (transition depuis l'ancien mot de passe) ou change le code
+   * (4 ou 6 chiffres). Le credential actuel est TOUJOURS revérifié, avec le blocage
    * par compte. Le nouveau code remplace password_hash (bcrypt) ; toutes les
    * sessions sont révoquées et une nouvelle est émise pour cet appareil.
    */
@@ -426,7 +444,7 @@ export class AuthService {
 
   private assertPinAcceptable(pin: string): void {
     if (!PIN_PATTERN.test(pin)) {
-      throw new BadRequestException('Le code doit contenir exactement 6 chiffres');
+      throw new BadRequestException(PIN_FORMAT_MESSAGE);
     }
     if (isTrivialPin(pin)) {
       throw new BadRequestException('Ce code est trop simple — évitez les chiffres identiques ou qui se suivent');

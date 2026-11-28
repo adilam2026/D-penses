@@ -3,17 +3,17 @@ import { AppState, Platform } from 'react-native';
 import * as api from '../api/client';
 import { clearCache } from '../state/cache';
 import { DeviceProfile, readCurrentProfile, readProfiles, rememberProfile, selectProfile } from './secureStorage';
+import { isUnlockWindowExpired, PinAuthMoment, pinAuthMomentNow } from './unlockWindow';
 
 /**
  * - signedOut   : aucune personne connue sur l'appareil -> email + code.
  * - locked      : démarrage de l'application -> écran verrouillé (prénom + code).
- * - mustSetPin  : ancien mot de passe -> création du code à 6 chiffres obligatoire.
+ * - mustSetPin  : ancien mot de passe -> création du code personnel obligatoire.
  * - needsHousehold / signedIn : application déverrouillée.
  */
 type Status = 'loading' | 'signedOut' | 'locked' | 'mustSetPin' | 'needsHousehold' | 'signedIn';
 
-/** Retour au premier plan après au moins ce délai -> code obligatoire. */
-export const LOCK_AFTER_MS = 15_000;
+export { UNLOCK_WINDOW_MS } from './unlockWindow';
 
 interface AuthState {
   status: Status;
@@ -36,6 +36,10 @@ interface AuthState {
   requestPinReset: (email: string) => Promise<void>;
   verifyPinReset: (email: string, code: string) => Promise<string>;
   completePinReset: (email: string, resetToken: string, newPin: string) => Promise<void>;
+  /** « Modifier mon code » — étape 1 : code actuel vérifié par le serveur (aucun email). */
+  verifyCurrentPin: (pin: string) => Promise<void>;
+  /** « Modifier mon code » — enregistrement : le serveur revérifie le code actuel, révoque les autres sessions. */
+  changePin: (currentPin: string, newPin: string) => Promise<void>;
   /** null = autre compte (saisie de l'email). Ferme la session courante, aucune donnée conservée. */
   switchUser: (profile: DeviceProfile | null) => Promise<void>;
   signOut: () => Promise<void>;
@@ -66,6 +70,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   statusRef.current = status;
   const profileRef = useRef<DeviceProfile | null>(profile);
   profileRef.current = profile;
+  // Dernière saisie correcte du code (fenêtre fixe de 60 min) — mémoire uniquement.
+  const pinAuthAt = useRef<PinAuthMoment | null>(null);
+  const markPinAuth = useCallback(() => {
+    pinAuthAt.current = pinAuthMomentNow();
+  }, []);
 
   const requirePinSetup = useCallback(() => {
     setPinSetupNeedsCurrent(pendingCredential.current === null);
@@ -90,7 +99,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   /**
    * Toute authentification réussie passe ici. La personne n'est mémorisée
-   * sur l'appareil qu'une fois son code à 6 chiffres défini.
+   * sur l'appareil qu'une fois son code personnel défini. Une saisie de code
+   * acceptée par le serveur ouvre la fenêtre de 60 minutes (pas l'ancien mot
+   * de passe : la fenêtre s'ouvre à la création du code).
    */
   const acceptAuth = useCallback(
     async (res: api.AuthResultApi, email: string, credential: string | null) => {
@@ -99,15 +110,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const next: DeviceProfile = { userId: res.user.id, firstName: res.user.firstName, email };
       setProfile(next);
       if (res.mustSetPin) {
+        pinAuthAt.current = null;
         pendingCredential.current = credential;
         requirePinSetup();
         return;
       }
       pendingCredential.current = null;
+      markPinAuth();
       setProfiles(await rememberProfile(next));
       await enterApp();
     },
-    [enterApp, requirePinSetup],
+    [enterApp, markPinAuth, requirePinSetup],
   );
 
   // Démarrage (y compris après qu'Android a tué le processus) : toujours verrouillé.
@@ -156,14 +169,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Session définitivement invalide pendant l'utilisation (jetons déjà effacés
   // par le client API) : on quitte l'application, la personne reste connue.
   // Écran verrouillé -> le code refait /auth/login avec l'email mémorisé.
-  // Pendant la transition, retour à la connexion : le pavé à 6 chiffres du
-  // verrou ne permet pas de saisir l'ancien mot de passe.
+  // Pendant la transition, retour à la connexion : le verrou (code de 4 ou
+  // 6 chiffres) ne permet pas de saisir l'ancien mot de passe.
   useEffect(() => {
     api.onSessionExpired(() => {
       const current = statusRef.current;
       if (current === 'loading' || current === 'locked' || current === 'signedOut') return;
       clearCache();
       pendingCredential.current = null;
+      pinAuthAt.current = null;
       setHouseholdId(null);
       setRelocked(false);
       setStatus(current !== 'mustSetPin' && profileRef.current ? 'locked' : 'signedOut');
@@ -171,25 +185,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => api.onSessionExpired(null);
   }, []);
 
-  // Verrouillage après passage en arrière-plan : heure RÉELLE de départ
-  // (Date.now()), comparée au retour — aucun minuteur, donc juste même si
-  // Android suspend l'application. Processus tué -> démarrage verrouillé.
+  // Retour au premier plan : code obligatoire si la fenêtre FIXE de 60 min
+  // ouverte par la dernière saisie correcte du code est écoulée (téléphone
+  // verrouillé/déverrouillé compris). Le retour lui-même ne prolonge rien.
+  // Aucun minuteur : calcul au retour, juste même si Android suspend
+  // l'application. Processus tué -> démarrage verrouillé (fenêtre perdue).
   useEffect(() => {
     if (Platform.OS === 'web') return;
-    let backgroundAt: number | null = null;
+    let away = false;
     const sub = AppState.addEventListener('change', (next) => {
       if (next === 'active') {
-        const since = backgroundAt;
-        backgroundAt = null;
-        if (since !== null) {
-          const elapsed = Date.now() - since;
-          // Horloge reculée (elapsed < 0) : verrouillage par prudence.
+        const cameBack = away;
+        away = false;
+        if (cameBack) {
           const inApp = statusRef.current === 'signedIn' || statusRef.current === 'needsHousehold';
-          if (inApp && (elapsed >= LOCK_AFTER_MS || elapsed < 0)) setRelocked(true);
+          if (inApp && isUnlockWindowExpired(pinAuthAt.current)) {
+            pinAuthAt.current = null;
+            setRelocked(true);
+          }
         }
         setMasked(false);
       } else {
-        if (backgroundAt === null) backgroundAt = Date.now();
+        away = true;
         setMasked(true);
       }
     });
@@ -234,11 +251,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const res = await api.setPin(credential, newPin);
       pendingCredential.current = null;
       await api.setTokens(res);
+      markPinAuth();
       const current = profileRef.current;
       if (current) setProfiles(await rememberProfile(current));
       await enterApp();
     },
-    [enterApp],
+    [enterApp, markPinAuth],
   );
 
   // Aucune session n'existe tant que l'email n'est pas confirmé (voir verifyEmail).
@@ -271,12 +289,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [acceptAuth],
   );
 
+  const verifyCurrentPin = useCallback(async (pin: string) => {
+    await api.verifyPin(pin);
+  }, []);
+
+  // Aucune reconnexion ni email : le serveur renvoie directement la nouvelle
+  // session de cet appareil (les autres sont révoquées). Le nouveau code vient
+  // d'être saisi -> nouvelle fenêtre de 60 minutes.
+  const changePin = useCallback(
+    async (currentPin: string, newPin: string) => {
+      const res = await api.setPin(currentPin, newPin);
+      await api.setTokens(res);
+      markPinAuth();
+    },
+    [markPinAuth],
+  );
+
   const switchUser = useCallback(async (target: DeviceProfile | null) => {
     const refreshToken = api.currentRefreshToken();
     if (refreshToken) await api.logout(refreshToken).catch(() => undefined);
     await api.clearTokens();
     clearCache();
     pendingCredential.current = null;
+    pinAuthAt.current = null;
     setHouseholdId(null);
     setRelocked(false);
     await selectProfile(target?.userId ?? null);
@@ -326,6 +361,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       requestPinReset,
       verifyPinReset,
       completePinReset,
+      verifyCurrentPin,
+      changePin,
       switchUser,
       signOut,
       createHousehold,
@@ -348,6 +385,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       requestPinReset,
       verifyPinReset,
       completePinReset,
+      verifyCurrentPin,
+      changePin,
       switchUser,
       signOut,
       createHousehold,

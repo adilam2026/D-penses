@@ -1,48 +1,77 @@
 import React, { useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
-import { PinDots, PinPad } from '../../ui/PinPad';
-import { isTrivialPin, PIN_LENGTH } from '../../auth/pinRules';
+import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { PinInput, PinLengthHint } from '../../ui/PinInput';
+import { isTrivialPin, isValidPinLength, PIN_MAX_LENGTH, TRIVIAL_PIN_MESSAGE } from '../../auth/pinRules';
 import { colors, radius, spacing, typography } from '../../ui/theme';
 import { authStyles } from './authStyles';
 
 /**
- * « Créez votre code à 6 chiffres » puis « Confirmez votre code » : les deux
- * saisies doivent correspondre, sinon on recommence. Le code n'existe qu'en
- * mémoire le temps de l'envoyer (onDone).
+ * Nouveau code (4 ou 6 chiffres) puis confirmation, au clavier numérique
+ * natif. Aucune validation automatique : « Valider » n'est actif qu'à 4 ou
+ * 6 chiffres ; à la confirmation, uniquement à la longueur du code choisi.
+ * Les deux saisies doivent correspondre, sinon on recommence. Le code
+ * n'existe qu'en mémoire le temps de l'envoyer (onDone).
+ *
+ * Utilisé par l'inscription, la transition depuis l'ancien mot de passe,
+ * « Code oublié ? » (nouveau code) et « Modifier mon code » (étapes 2 et 3
+ * sur 3, avec `validate` pour refuser le code actuel).
  */
-export function CreatePinSteps({ onDone, error: externalError }: { onDone: (pin: string) => Promise<void>; error?: string | null }) {
+export function CreatePinSteps({
+  onDone,
+  error: externalError,
+  validate,
+  firstStep = 1,
+  totalSteps = 2,
+  createTitle = 'Créez votre code',
+  confirmTitle = 'Confirmez votre code',
+}: {
+  onDone: (pin: string) => Promise<void>;
+  error?: string | null;
+  /** Refus supplémentaire propre à l'écran (message), ou null si accepté. */
+  validate?: (pin: string) => string | null;
+  firstStep?: number;
+  totalSteps?: number;
+  createTitle?: string;
+  confirmTitle?: string;
+}) {
   const [step, setStep] = useState<'create' | 'confirm'>('create');
   const [first, setFirst] = useState('');
   const [value, setValue] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  async function onChange(next: string) {
-    setValue(next);
-    if (next.length < PIN_LENGTH) return;
+  const canSubmit = !busy && (step === 'create' ? isValidPinLength(value) : value.length === first.length);
+
+  function restart(message: string) {
+    setError(message);
+    setFirst('');
+    setValue('');
+    setStep('create');
+  }
+
+  async function submit() {
+    if (!canSubmit) return;
     if (step === 'create') {
-      if (isTrivialPin(next)) {
-        setError('Ce code est trop simple — évitez les chiffres identiques ou qui se suivent');
+      const refused = isTrivialPin(value) ? TRIVIAL_PIN_MESSAGE : (validate?.(value) ?? null);
+      if (refused) {
+        setError(refused);
         setValue('');
         return;
       }
-      setFirst(next);
+      setFirst(value);
       setValue('');
       setError(null);
       setStep('confirm');
       return;
     }
-    if (next !== first) {
-      setError('Les deux codes ne correspondent pas. Recommencez.');
-      setFirst('');
-      setValue('');
-      setStep('create');
+    if (value !== first) {
+      restart('Les deux codes ne correspondent pas. Recommencez.');
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      await onDone(next);
+      await onDone(first);
     } finally {
       setFirst('');
       setValue('');
@@ -52,35 +81,60 @@ export function CreatePinSteps({ onDone, error: externalError }: { onDone: (pin:
   }
 
   const shownError = error ?? externalError ?? null;
-  const stepNumber = step === 'create' ? 1 : 2;
+  const stepNumber = firstStep + (step === 'create' ? 0 : 1);
   return (
     <View testID={`create-pin-${step}`}>
       <View style={[authStyles.card, authStyles.cardCentered]}>
-        <View style={styles.progressRow} accessibilityLabel={`Étape ${stepNumber} sur 2`}>
-          <View style={[styles.segment, styles.segmentActive]} />
-          <View style={[styles.segment, stepNumber === 2 && styles.segmentActive]} />
-          <Text style={styles.stepText}>Étape {stepNumber} sur 2</Text>
+        <View style={styles.progressRow} accessibilityLabel={`Étape ${stepNumber} sur ${totalSteps}`}>
+          {Array.from({ length: totalSteps }, (_, i) => (
+            <View key={i} style={[styles.segment, i < stepNumber && styles.segmentActive]} />
+          ))}
+          <Text style={styles.stepText}>
+            Étape {stepNumber} sur {totalSteps}
+          </Text>
         </View>
-        <Text style={authStyles.prompt}>{step === 'create' ? 'Créez votre code à 6 chiffres' : 'Confirmez votre code'}</Text>
-        {step === 'create' ? <Text style={authStyles.hint}>Évitez 123456 ou 111111</Text> : null}
-        <PinDots length={PIN_LENGTH} filled={value.length} />
+        <Text style={authStyles.prompt}>{step === 'create' ? createTitle : confirmTitle}</Text>
+        {step === 'create' ? <Text style={authStyles.hint}>Évitez 1234, 1111 ou 123456</Text> : null}
+        <PinInput
+          // Remonté à chaque étape : champ vide, clavier rouvert.
+          key={step}
+          value={value}
+          onChange={setValue}
+          maxLength={step === 'create' ? PIN_MAX_LENGTH : first.length}
+          onSubmit={submit}
+          editable={!busy}
+          accessibilityLabel={step === 'create' ? 'Nouveau code' : 'Confirmation du code'}
+          testID={`create-pin-input-${step}`}
+        />
+        {step === 'create' ? (
+          <PinLengthHint length={value.length} />
+        ) : (
+          <Text style={authStyles.hint}>{first.length} chiffres</Text>
+        )}
         {shownError ? (
           <Text style={authStyles.error} testID="create-pin-error">
             {shownError}
           </Text>
         ) : null}
-      </View>
-      <View style={authStyles.padArea}>
-        {busy ? <ActivityIndicator style={authStyles.busy} color={colors.primary} /> : <PinPad value={value} onChange={onChange} maxLength={PIN_LENGTH} />}
+        <TouchableOpacity
+          style={[authStyles.button, styles.button, !canSubmit && authStyles.buttonDisabled]}
+          disabled={!canSubmit}
+          onPress={submit}
+          accessibilityState={{ disabled: !canSubmit }}
+          testID="create-pin-submit"
+        >
+          {busy ? <ActivityIndicator color={colors.textOnPrimary} /> : <Text style={authStyles.buttonText}>Valider</Text>}
+        </TouchableOpacity>
       </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  // Progression légère : deux segments fins + « Étape n sur 2 » sur une seule ligne.
+  // Progression légère : segments fins + « Étape n sur N » sur une seule ligne.
   progressRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: spacing.md },
   segment: { width: 26, height: 4, borderRadius: radius.pill, backgroundColor: colors.border },
   segmentActive: { backgroundColor: colors.primary },
   stepText: { ...typography.caption, marginLeft: spacing.xs },
+  button: { alignSelf: 'stretch' },
 });

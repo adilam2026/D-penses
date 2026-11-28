@@ -6,7 +6,7 @@ import { LoginDto } from './dto/login.dto';
 import { RefreshDto } from './dto/refresh.dto';
 import { VerifyEmailOtpDto } from './dto/verify-email-otp.dto';
 import { ResendEmailOtpDto } from './dto/resend-email-otp.dto';
-import { PinResetCompleteDto, PinResetRequestDto, PinResetVerifyDto, SetPinDto, UnlockDto } from './dto/pin.dto';
+import { PinResetCompleteDto, PinResetRequestDto, PinResetVerifyDto, SetPinDto, UnlockDto, VerifyPinDto } from './dto/pin.dto';
 import { IpRateLimitGuard } from './ip-rate-limit.guard';
 import { Public } from '../common/decorators/public.decorator';
 import { AllowPinSetup } from '../common/decorators/allow-pin-setup.decorator';
@@ -63,7 +63,15 @@ export class AuthController {
     return this.auth.sessionInfo(user.sub);
   }
 
-  /** Création (transition) ou changement du code à 6 chiffres. */
+  /** « Modifier mon code » — vérification du code actuel (aucun email, aucun OTP). */
+  @UseGuards(IpRateLimitGuard)
+  @Post('pin/verify')
+  @HttpCode(HttpStatus.OK)
+  verifyPin(@CurrentUser() user: AuthenticatedUser, @Body() dto: VerifyPinDto) {
+    return this.auth.verifyPin(user.sub, dto.pin);
+  }
+
+  /** Création (transition) ou changement du code (4 ou 6 chiffres). */
   @AllowPinSetup()
   @UseGuards(IpRateLimitGuard)
   @Post('pin')

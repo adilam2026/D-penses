@@ -3,7 +3,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react-native
 import { CreatePinSteps } from '../CreatePinSteps';
 import { LockScreen } from '../LockScreen';
 import { LoginScreen } from '../LoginScreen';
-import { PinDots, PinPad } from '../../../ui/PinPad';
+import { PinInput, PinLengthHint } from '../../../ui/PinInput';
 
 /**
  * Rendu de l'identité Auth (redesign visuel) : aucune logique testée ici,
@@ -25,24 +25,33 @@ beforeEach(() => {
   mockAuth = { profile: ADIL, profiles: [ADIL], unlock: jest.fn(), switchUser: jest.fn(), signIn: jest.fn() };
 });
 
-async function typeDigits(digits: string) {
-  for (const d of digits) await fireEvent.press(screen.getByTestId(`pin-key-${d}`));
-}
-
-describe('pavé et indicateurs', () => {
-  it('pavé : 10 chiffres + effacement, aucune touche « vide » interactive', async () => {
-    await render(<PinPad value="" onChange={jest.fn()} maxLength={6} />);
-    for (const d of '0123456789') expect(screen.getByTestId(`pin-key-${d}`)).toBeTruthy();
-    expect(screen.getByLabelText('Effacer')).toBeTruthy();
-    expect(screen.getAllByRole('button')).toHaveLength(11);
+describe('champ de code (clavier numérique natif)', () => {
+  it('masqué, clavier numérique, aucune autocomplétion ni copier/coller, 6 chiffres au plus', async () => {
+    await render(<PinInput value="" onChange={jest.fn()} maxLength={6} />);
+    const input = screen.getByTestId('pin-input');
+    expect(input.props.secureTextEntry).toBe(true);
+    expect(input.props.keyboardType).toBe('number-pad');
+    expect(input.props.inputMode).toBe('numeric');
+    expect(input.props.autoComplete).toBe('off');
+    expect(input.props.autoCorrect).toBe(false);
+    expect(input.props.contextMenuHidden).toBe(true);
+    expect(input.props.maxLength).toBe(6);
+    // Aucun bouton de pavé dessiné par l'application.
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
   });
 
-  it('6 indicateurs, seuls les chiffres saisis sont remplis (jamais les chiffres eux-mêmes)', async () => {
-    await render(<PinDots length={6} filled={2} />);
-    expect(screen.getByTestId('pin-dots-0-filled')).toBeTruthy();
-    expect(screen.getByTestId('pin-dots-1-filled')).toBeTruthy();
-    expect(screen.getByTestId('pin-dots-2')).toBeTruthy();
-    expect(screen.getByTestId('pin-dots-5')).toBeTruthy();
+  it('ne transmet que des chiffres, dans la limite de maxLength', async () => {
+    const onChange = jest.fn();
+    await render(<PinInput value="" onChange={onChange} maxLength={6} />);
+    await fireEvent.changeText(screen.getByTestId('pin-input'), '12a3 4-567');
+    expect(onChange).toHaveBeenLastCalledWith('123456');
+  });
+
+  it('rappel « 4 ou 6 chiffres », mis en évidence à 5 chiffres', async () => {
+    const { rerender } = await render(<PinLengthHint length={4} />);
+    expect(screen.getByText('4 ou 6 chiffres')).toBeTruthy();
+    await rerender(<PinLengthHint length={5} />);
+    expect(screen.getByText('Le code fait 4 ou 6 chiffres')).toBeTruthy();
   });
 });
 
@@ -50,23 +59,27 @@ describe('création du code', () => {
   it('« Étape 1 sur 2 » + conseil discret, puis « Étape 2 sur 2 » sans conseil', async () => {
     await render(<CreatePinSteps onDone={jest.fn(async () => undefined)} />);
     expect(screen.getByText('Étape 1 sur 2')).toBeTruthy();
-    expect(screen.getByText('Créez votre code à 6 chiffres')).toBeTruthy();
-    expect(screen.getByText('Évitez 123456 ou 111111')).toBeTruthy();
-    await typeDigits('730518');
+    expect(screen.getByText('Créez votre code')).toBeTruthy();
+    expect(screen.getByText('Évitez 1234, 1111 ou 123456')).toBeTruthy();
+    expect(screen.getByText('4 ou 6 chiffres')).toBeTruthy();
+    await fireEvent.changeText(screen.getByTestId('create-pin-input-create'), '730518');
+    await fireEvent.press(screen.getByTestId('create-pin-submit'));
     expect(screen.getByText('Étape 2 sur 2')).toBeTruthy();
     expect(screen.getByText('Confirmez votre code')).toBeTruthy();
-    expect(screen.queryByText('Évitez 123456 ou 111111')).toBeNull();
+    expect(screen.getByText('6 chiffres')).toBeTruthy();
+    expect(screen.queryByText('Évitez 1234, 1111 ou 123456')).toBeNull();
   });
 });
 
 describe('écran verrouillé', () => {
-  it('identité discrète, initiale + prénom, indicateurs, pavé, deux liens — jamais l’email', async () => {
+  it('identité discrète, initiale + prénom, champ de code natif + Valider, deux liens — jamais l’email', async () => {
     await render(<LockScreen />);
     expect(within(screen.getByTestId('auth-header')).getByText('Finance Maison')).toBeTruthy();
     expect(screen.getByText('A')).toBeTruthy();
     expect(screen.getByTestId('lock-name').props.children).toBe('Adil');
-    expect(screen.getByTestId('pin-dots')).toBeTruthy();
-    expect(screen.getByTestId('pin-pad')).toBeTruthy();
+    expect(screen.getByTestId('pin-input').props.secureTextEntry).toBe(true);
+    expect(screen.getByTestId('lock-submit')).toBeTruthy();
+    expect(screen.queryByTestId('pin-pad')).toBeNull();
     expect(screen.getByText('Code oublié ?')).toBeTruthy();
     expect(screen.getByText("Changer d'utilisateur")).toBeTruthy();
     expect(screen.queryByText(/adil\.taha/)).toBeNull();
@@ -105,6 +118,7 @@ describe('connexion', () => {
     expect(screen.getByText('Votre code')).toBeTruthy();
     expect(screen.getByText('Code oublié ?')).toBeTruthy();
     expect(screen.getByText('Première connexion avec votre ancien mot de passe ?')).toBeTruthy();
-    expect(screen.getByTestId('pin-pad')).toBeTruthy();
+    expect(screen.getByTestId('pin-input').props.keyboardType).toBe('number-pad');
+    expect(screen.queryByTestId('pin-pad')).toBeNull();
   });
 });

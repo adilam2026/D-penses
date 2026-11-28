@@ -16,9 +16,11 @@ appId: com.depenses.mobile
 - assertNotVisible:
     text: "${E2E_EMAIL}"
 - runFlow:
-    file: common/enter-digits.yaml
+    file: common/enter-pin.yaml
     env:
       DIGITS: ${E2E_PIN}
+      INPUT_ID: "pin-input"
+      SUBMIT_ID: "lock-submit"
 - assertVisible:
     text: "MES COMPTES"
 - tapOn: "Planning"
