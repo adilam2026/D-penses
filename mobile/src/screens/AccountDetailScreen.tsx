@@ -8,6 +8,7 @@ import { useTopInset } from '../ui/useTopInset';
 import { useBottomInset } from '../ui/useBottomInset';
 import { colors, elevation, fontFamily, radius, spacing, typography } from '../ui/theme';
 import { formatDh, formatShortDate } from '../ui/formatMoney';
+import { isNegativeAmount, negativeAmountStyle } from '../ui/NegativeBadge';
 import { OPERATION_KIND_LABELS, localAmount } from '../ui/operationKindLabel';
 import { ChoiceSheet } from '../ui/ChoiceSheet';
 import { RenameModal } from '../ui/RenameModal';
@@ -115,15 +116,20 @@ export function AccountDetailScreen() {
                 >
                   <View style={styles.subaccountTopRow}>
                     <Text style={styles.subaccountName} numberOfLines={1}>{sub.name}</Text>
-                    <Text style={styles.subaccountBalance}>{formatDh(sub.balance)}</Text>
+                    <Text
+                      style={[styles.subaccountBalance, isNegativeAmount(sub.balance) && negativeAmountStyle]}
+                      testID={`account-detail-subaccount-balance-${sub.id}`}
+                    >
+                      {formatDh(sub.balance)}
+                    </Text>
                   </View>
                   {goal ? (
                     <>
                       <View style={styles.subaccountBarTrack}>
-                        <View style={[styles.subaccountBarFill, { width: `${Math.min(100, Math.round(goal.percent))}%` }]} />
+                        <View style={[styles.subaccountBarFill, { width: `${Math.max(0, Math.min(100, Math.round(goal.percent)))}%` }]} />
                       </View>
                       <Text style={styles.subaccountMeta}>
-                        {Math.round(goal.percent)}% de l'objectif de {formatDh(goal.targetAmount)}
+                        {Math.max(0, Math.round(goal.percent))}% de l'objectif de {formatDh(goal.targetAmount)}
                       </Text>
                     </>
                   ) : null}

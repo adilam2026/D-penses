@@ -8,6 +8,7 @@ import { useTopInset } from '../ui/useTopInset';
 import { useBottomInset } from '../ui/useBottomInset';
 import { colors, elevation, fontFamily, radius, spacing, typography } from '../ui/theme';
 import { formatDh, formatShortDate } from '../ui/formatMoney';
+import { isNegativeAmount, negativeAmountStyle } from '../ui/NegativeBadge';
 import { HelpButton } from '../ui/HelpButton';
 import { ChoiceSheet } from '../ui/ChoiceSheet';
 import { FormField } from '../ui/FormField';
@@ -121,7 +122,9 @@ export function FinancialPlanDetailScreen() {
         ) : (
           <View style={styles.balanceCard}>
             <Text style={styles.balanceLabel}>Disponible actuel</Text>
-            <Text style={styles.balanceAmount}>{formatDh(plan.disponibleActuel ?? 0)}</Text>
+            <Text style={[styles.balanceAmount, isNegativeAmount(plan.disponibleActuel) && negativeAmountStyle]} testID="plan-disponible-actuel">
+              {formatDh(plan.disponibleActuel ?? 0)}
+            </Text>
           </View>
         )}
 

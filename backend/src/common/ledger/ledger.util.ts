@@ -185,13 +185,50 @@ export function formatMontant(d: Prisma.Decimal): string {
 }
 
 /**
- * Doit être appelé APRÈS insertion des écritures (dans la même transaction), après
- * lockAccounts(). Reçoit les legs déjà construits (plutôt que de simples listes
- * d'ids) uniquement pour pouvoir produire, en cas de refus, un message indiquant
- * le montant RÉELLEMENT disponible — jamais pour changer la règle elle-même :
- * l'invariant vérifié (non-affecté >= 0, solde sous-compte >= 0) est inchangé.
+ * Autorisations ponctuelles d'une opération, au-delà des règles par défaut.
+ * `negativeSubaccountIds` : enveloppes qui PEUVENT devenir négatives du fait de
+ * CETTE opération — uniquement la source d'une dépense réelle (EXPENSE non
+ * renversée), cf. insertFinancialOperation. Jamais un mouvement interne
+ * (enveloppe -> enveloppe / non-affecté), jamais un transfert vers un autre
+ * compte : ceux-là restent limités au solde positif de l'enveloppe source.
  */
-export async function assertInvariants(tx: TxClient, legs: LedgerLeg[]): Promise<void> {
+export interface InvariantOptions {
+  negativeSubaccountIds?: ReadonlySet<string>;
+}
+
+/** Variation que ces écritures apportent au solde d'un compte (écritures qui touchent réellement son solde). */
+function accountBalanceDelta(legs: LedgerLeg[], accountId: string): Prisma.Decimal {
+  return legs
+    .filter((leg) => leg.accountId === accountId && leg.affectsAccountBalance)
+    .reduce((sum, leg) => sum.add(leg.amount), new Prisma.Decimal(0));
+}
+
+/**
+ * Doit être appelé APRÈS insertion des écritures (dans la même transaction), après
+ * lockAccounts() — le verrou FOR UPDATE sur les comptes garantit que deux
+ * opérations simultanées sur un même compte sont vérifiées l'une après l'autre,
+ * chacune voyant l'autre : aucun contournement possible par la concurrence.
+ *
+ * Règles vérifiées, dans cet ordre, pour chaque compte / enveloppe touché :
+ * 1. Non-affecté >= 0 : une dépense directe (sans enveloppe), un transfert ou
+ *    une allocation vers une enveloppe ne consomme jamais l'argent déjà
+ *    affecté aux enveloppes (message « Montant disponible insuffisant »,
+ *    inchangé). Une dépense SUR une enveloppe ne change jamais le
+ *    non-affecté, donc n'est jamais bloquée par cette règle.
+ * 2. Solde global du compte >= 0 après toute opération qui le diminue — la
+ *    règle qui borne réellement une dépense sur une enveloppe (non-affecté
+ *    >= 0 et enveloppes >= 0 ne suffisent plus à le garantir dès qu'une
+ *    enveloppe peut être négative).
+ * 3. Enveloppe >= 0 après toute opération qui la diminue, SAUF si elle figure
+ *    dans `negativeSubaccountIds` (dépense réelle). Une opération qui
+ *    n'abaisse pas une enveloppe déjà négative (revenu, réallocation vers
+ *    elle, annulation de dépense) n'est jamais refusée à cause de ce déficit.
+ *
+ * Reçoit les legs déjà construits (plutôt que de simples listes d'ids) pour
+ * produire, en cas de refus, un message indiquant le montant RÉELLEMENT
+ * disponible.
+ */
+export async function assertInvariants(tx: TxClient, legs: LedgerLeg[], options: InvariantOptions = {}): Promise<void> {
   const affectedAccountIds = Array.from(new Set(legs.map((leg) => leg.accountId)));
   for (const accountId of affectedAccountIds) {
     const nonAffecte = await computeNonAffecte(tx, accountId);
@@ -218,11 +255,32 @@ export async function assertInvariants(tx: TxClient, legs: LedgerLeg[]): Promise
       );
     }
   }
+
+  for (const accountId of affectedAccountIds) {
+    const delta = accountBalanceDelta(legs, accountId);
+    if (!delta.isNegative()) continue;
+    const balance = await computeAccountBalance(tx, accountId);
+    if (balance.isNegative()) {
+      const account = await tx.account.findUnique({ where: { id: accountId }, select: { name: true } });
+      const before = balance.sub(delta);
+      const name = account?.name ? ` « ${account.name} »` : '';
+      throw new BadRequestException(
+        `Opération refusée : le solde du compte${name} deviendrait négatif (${formatMontant(balance)} DH). Solde actuel du compte : ${formatMontant(before.isNegative() ? new Prisma.Decimal(0) : before)} DH.`,
+      );
+    }
+  }
+
   const affectedSubaccountIds = Array.from(new Set(legs.map((leg) => leg.subaccountId).filter((x): x is string => !!x)));
   for (const subaccountId of affectedSubaccountIds) {
+    if (options.negativeSubaccountIds?.has(subaccountId)) continue;
+    const delta = legs.filter((leg) => leg.subaccountId === subaccountId).reduce((sum, leg) => sum.add(leg.amount), new Prisma.Decimal(0));
+    if (!delta.isNegative()) continue;
     const balance = await computeSubaccountBalance(tx, subaccountId);
     if (balance.isNegative()) {
-      throw new BadRequestException('Solde insuffisant sur ce sous-compte');
+      const before = balance.sub(delta);
+      throw new BadRequestException(
+        `Solde insuffisant sur cette enveloppe : ${formatMontant(before.isNegative() ? new Prisma.Decimal(0) : before)} DH disponibles. Seule une dépense peut rendre une enveloppe négative ; un versement ou un transfert reste limité à son solde positif.`,
+      );
     }
   }
 }
@@ -358,7 +416,14 @@ export async function insertFinancialOperation(tx: TxClient, params: InsertOpera
     })),
   });
 
-  await assertInvariants(tx, legs);
+  // Seule une dépense réelle (jamais un renversement, jamais un versement ou
+  // un transfert) peut rendre son enveloppe source négative — le solde global
+  // du compte restant, lui, toujours >= 0 (assertInvariants).
+  const negativeSubaccountIds = new Set<string>();
+  if (params.kind === 'EXPENSE' && !params.reversalOfOperationId && params.sourceSubaccountId) {
+    negativeSubaccountIds.add(params.sourceSubaccountId);
+  }
+  await assertInvariants(tx, legs, { negativeSubaccountIds });
 
   return operation;
 }

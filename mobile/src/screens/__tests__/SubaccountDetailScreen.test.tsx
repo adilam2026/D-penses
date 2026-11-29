@@ -73,3 +73,37 @@ it('le sous-compte "Santé" redirige vers Health (jamais cet écran générique)
   renderWithSafeArea(<SubaccountDetailScreen />);
   await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('Health', { id: 'voiture' }));
 });
+
+it('enveloppe négative : montant avec signe moins, pastille « En négatif » et explication', async () => {
+  mockListAccounts.mockResolvedValue([
+    { id: 'bp', name: 'BP', bank: null, type: 'COURANT', ownerMemberId: null, ownerLabel: null, balance: 1100, nonAffecte: 0, subaccounts: [{ id: 'voiture', accountId: 'bp', name: 'Enveloppe A', active: true, balance: -100 }] },
+  ]);
+  renderWithSafeArea(<SubaccountDetailScreen />);
+  await waitFor(() => screen.getByTestId('subaccount-balance'));
+  expect(screen.getByTestId('subaccount-balance').props.children).toBe('-100 DH');
+  expect(screen.getByTestId('subaccount-negative-badge')).toBeTruthy();
+  expect(screen.getByText('En négatif')).toBeTruthy();
+  expect(screen.getByText('Dépenses au-delà de la provision de cette enveloppe.')).toBeTruthy();
+});
+
+it('enveloppe positive ou à zéro : aucune pastille « En négatif »', async () => {
+  mockListAccounts.mockResolvedValue([
+    { id: 'bp', name: 'BP', bank: null, type: 'COURANT', ownerMemberId: null, ownerLabel: null, balance: 1100, nonAffecte: 1100, subaccounts: [{ id: 'voiture', accountId: 'bp', name: 'Enveloppe A', active: true, balance: -0.4 }] },
+  ]);
+  renderWithSafeArea(<SubaccountDetailScreen />);
+  await waitFor(() => screen.getByTestId('subaccount-balance'));
+  expect(screen.getByTestId('subaccount-balance').props.children).toBe('0 DH');
+  expect(screen.queryByTestId('subaccount-negative-badge')).toBeNull();
+});
+
+it('objectif sur une enveloppe négative : jauge bornée à 0 % et pastille « En négatif »', async () => {
+  mockListAccounts.mockResolvedValue([
+    { id: 'bp', name: 'BP', bank: null, type: 'COURANT', ownerMemberId: null, ownerLabel: null, balance: 1100, nonAffecte: 0, subaccounts: [{ id: 'voiture', accountId: 'bp', name: 'Enveloppe A', active: true, balance: -100 }] },
+  ]);
+  mockListGoals.mockResolvedValue([{ id: 'g1', subaccountId: 'voiture', accountId: null, targetAmount: 1000, current: -100, percent: 0, targetDate: null, label: null }]);
+  renderWithSafeArea(<SubaccountDetailScreen />);
+  await waitFor(() => screen.getByTestId('subaccount-goal-card'));
+  expect(screen.getByText('0%')).toBeTruthy();
+  expect(screen.getByText('-100 DH / 1 000 DH')).toBeTruthy();
+  expect(screen.getByTestId('subaccount-negative-badge')).toBeTruthy();
+});

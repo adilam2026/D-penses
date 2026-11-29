@@ -113,3 +113,13 @@ it('Item 8 : "Ajouter une échéance" exige un Montant et l\'envoie à addFinanc
   fireEvent.press(screen.getByTestId('add-deadline-submit'));
   await waitFor(() => expect(api.addFinancialPlanDeadline).toHaveBeenCalledWith('plan-scolarite', expect.objectContaining({ label: 'Février', amount: '3500' })));
 });
+
+it('enveloppe du plan négative : « Disponible actuel » affiché avec signe moins et en rouge, jamais masqué', async () => {
+  mockGetFinancialPlan.mockResolvedValue({ ...scolaritePlan, nextDeadline: null, disponibleActuel: -100 });
+  renderWithSafeArea(<FinancialPlanDetailScreen />);
+
+  await waitFor(() => screen.getByTestId('plan-disponible-actuel'));
+  const amount = screen.getByTestId('plan-disponible-actuel');
+  expect(amount.props.children).toBe('-100 DH');
+  expect(amount.props.style).toEqual(expect.arrayContaining([expect.objectContaining({ color: '#C14343' })]));
+});

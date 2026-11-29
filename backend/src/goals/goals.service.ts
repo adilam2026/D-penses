@@ -45,7 +45,8 @@ export class GoalsService {
             ? (await computeSubaccountBalance(tx, goal.subaccountId)).toNumber()
             : (await computeAccountBalance(tx, goal.accountId!)).toNumber();
           const target = goal.targetAmount.toNumber();
-          const percent = target > 0 ? Math.min(100, Math.round((current / target) * 100)) : 0;
+          // Enveloppe négative (dépense au-delà de son solde) : progression bornée à 0 %, `current` reste le solde réel.
+          const percent = target > 0 ? Math.max(0, Math.min(100, Math.round((current / target) * 100))) : 0;
           return { ...goal, targetAmount: target, current, percent };
         }),
       );

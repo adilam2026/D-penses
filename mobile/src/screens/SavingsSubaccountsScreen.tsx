@@ -7,6 +7,7 @@ import { useTopInset } from '../ui/useTopInset';
 import { useBottomInset } from '../ui/useBottomInset';
 import { colors, radius, spacing, typography } from '../ui/theme';
 import { formatDh } from '../ui/formatMoney';
+import { isNegativeAmount, negativeAmountStyle } from '../ui/NegativeBadge';
 import { HelpButton } from '../ui/HelpButton';
 
 /**
@@ -78,7 +79,9 @@ export function SavingsSubaccountsScreen() {
                     {sub.name}
                     {!sub.active ? ' · Désactivé' : ''}
                   </Text>
-                  <Text style={styles.rowAmount}>{formatDh(sub.balance)}</Text>
+                  <Text style={[styles.rowAmount, isNegativeAmount(sub.balance) && negativeAmountStyle]} testID={`savings-subaccounts-balance-${sub.id}`}>
+                    {formatDh(sub.balance)}
+                  </Text>
                 </TouchableOpacity>
               ))
             )}

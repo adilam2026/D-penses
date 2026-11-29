@@ -3,6 +3,7 @@ import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import type * as api from '../api/client';
 import { colors, elevation, fontFamily, radius, spacing, typography } from './theme';
 import { formatDh } from './formatMoney';
+import { isNegativeAmount, negativeAmountStyle } from './NegativeBadge';
 import { segmentColor } from './SegmentBar';
 import { paletteForAccount } from './accountPalette';
 
@@ -77,7 +78,12 @@ export function AccountCard({
                   <View style={[styles.colorDot, { backgroundColor: segmentColor(idx) }]} testID={`${testIDPrefix}-subaccount-dot-${sub.id}`} />
                   <Text style={styles.subaccountName}>{sub.name}</Text>
                 </View>
-                <Text style={styles.subaccountBalance}>{formatDh(sub.balance)}</Text>
+                <Text
+                  style={[styles.subaccountBalance, isNegativeAmount(sub.balance) && negativeAmountStyle]}
+                  testID={`${testIDPrefix}-subaccount-balance-${sub.id}`}
+                >
+                  {formatDh(sub.balance)}
+                </Text>
               </View>
               {renderSubaccountExtra?.(sub)}
             </TouchableOpacity>

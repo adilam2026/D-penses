@@ -8,6 +8,7 @@ import { useTopInset } from '../ui/useTopInset';
 import { useBottomInset } from '../ui/useBottomInset';
 import { colors, elevation, fontFamily, radius, spacing, typography } from '../ui/theme';
 import { formatDh, formatShortDate } from '../ui/formatMoney';
+import { isNegativeAmount, NegativeBadge } from '../ui/NegativeBadge';
 import { OPERATION_KIND_LABELS, localAmount } from '../ui/operationKindLabel';
 import { ChoiceSheet } from '../ui/ChoiceSheet';
 import { RenameModal } from '../ui/RenameModal';
@@ -110,6 +111,7 @@ export function SubaccountDetailScreen() {
               {goal.targetDate ? (
                 <Text style={styles.goalDeadline}>Objectif pour {formatShortDate(goal.targetDate)}</Text>
               ) : null}
+              {isNegativeAmount(subaccount.balance) ? <NegativeBadge testID="subaccount-negative-badge" /> : null}
             </LinearGradient>
             <View style={styles.ctaRow}>
               <TouchableOpacity
@@ -132,7 +134,13 @@ export function SubaccountDetailScreen() {
             <Text style={styles.heroName}>{subaccount.name}</Text>
             <Text style={styles.heroSubtitle}>Rattaché à {account.name}{subaccount.active ? '' : ' · Désactivé'}</Text>
             <Text style={styles.balanceLabel}>Disponible</Text>
-            <Text style={styles.balanceAmount}>{formatDh(subaccount.balance)}</Text>
+            <Text style={styles.balanceAmount} testID="subaccount-balance">{formatDh(subaccount.balance)}</Text>
+            {isNegativeAmount(subaccount.balance) ? (
+              <>
+                <NegativeBadge testID="subaccount-negative-badge" />
+                <Text style={styles.negativeHint}>Dépenses au-delà de la provision de cette enveloppe.</Text>
+              </>
+            ) : null}
           </LinearGradient>
         )}
 
@@ -260,6 +268,7 @@ const styles = StyleSheet.create({
   },
   balanceLabel: { fontSize: 11, fontFamily: fontFamily.sansBold, color: 'rgba(255,255,255,0.8)', marginBottom: 2 },
   balanceAmount: { fontSize: 32, fontFamily: fontFamily.displayBold, color: colors.textOnPrimary },
+  negativeHint: { fontSize: 11, fontFamily: fontFamily.sansMedium, color: 'rgba(255,255,255,0.85)', marginTop: spacing.xs, textAlign: 'center' },
   // Carte objectif (maquette « Foyer » validée — Détail Épargne/sous-compte) :
   // jauge circulaire centrée, échéance, CTA en-dessous de la carte (pas en
   // superposition translucide dessus, comme sur la maquette).

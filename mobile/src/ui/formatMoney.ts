@@ -1,6 +1,11 @@
 /** Refonte maquette V6B — formatage monétaire/date partagé par les nouveaux écrans. */
 export function formatDh(n: number): string {
-  return `${Math.round(n).toLocaleString('fr-FR')} DH`;
+  // Signe moins explicite pour un solde négatif (ex. enveloppe dépensée
+  // au-delà de sa provision : « -100 DH »), jamais « -0 DH » pour un montant
+  // arrondi à zéro.
+  const rounded = Math.round(n);
+  const abs = Math.abs(rounded).toLocaleString('fr-FR');
+  return rounded < 0 ? `-${abs} DH` : `${abs} DH`;
 }
 
 export function formatShortDate(iso: string): string {

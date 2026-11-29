@@ -7,6 +7,7 @@ import { useTopInset } from '../ui/useTopInset';
 import { useBottomInset } from '../ui/useBottomInset';
 import { colors, elevation, fontFamily, radius, spacing, typography } from '../ui/theme';
 import { formatDh, formatShortDate } from '../ui/formatMoney';
+import { isNegativeAmount, negativeAmountStyle } from '../ui/NegativeBadge';
 import { HelpButton } from '../ui/HelpButton';
 import { FormField } from '../ui/FormField';
 import { Select, SelectOption } from '../ui/Select';
@@ -68,7 +69,7 @@ export function FinancialPlansScreen() {
           plans.map((plan) => {
             const totalPrevu = plan.nextDeadline?.totalPrevu ?? null;
             const disponible = plan.disponibleActuel ?? 0;
-            const percent = totalPrevu && totalPrevu > 0 ? Math.min(100, Math.round((disponible / totalPrevu) * 100)) : null;
+            const percent = totalPrevu && totalPrevu > 0 ? Math.max(0, Math.min(100, Math.round((disponible / totalPrevu) * 100))) : null;
             return (
               <TouchableOpacity
                 key={plan.id}
@@ -97,7 +98,7 @@ export function FinancialPlansScreen() {
                       <View style={[styles.planBarFill, { width: `${percent}%` }]} />
                     </View>
                     <View style={styles.planBottomRow}>
-                      <Text style={styles.planFooterText}>{formatDh(disponible)} épargnés</Text>
+                      <Text style={[styles.planFooterText, isNegativeAmount(disponible) && negativeAmountStyle]}>{formatDh(disponible)} épargnés</Text>
                       <Text style={styles.planFooterLink}>Voir le plan ›</Text>
                     </View>
                   </>
