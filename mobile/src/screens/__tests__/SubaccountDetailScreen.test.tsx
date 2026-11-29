@@ -40,15 +40,17 @@ beforeEach(() => {
   mockListGoals.mockResolvedValue([]);
 });
 
-it('affiche "Disponible" + "Rattaché à {compte}" (jamais "Solde")', async () => {
+it('affiche "Solde" + "Rattaché à {compte}" (jamais "Disponible"), quel que soit le solde', async () => {
   mockListAccounts.mockResolvedValue([
     { id: 'cih', name: 'CIH', bank: null, type: 'COURANT', ownerMemberId: null, ownerLabel: null, balance: 20000, nonAffecte: 15000, subaccounts: [{ id: 'voiture', accountId: 'cih', name: 'CIH-Voiture', active: true, balance: 5000 }] },
   ]);
   renderWithSafeArea(<SubaccountDetailScreen />);
   await waitFor(() => expect(screen.getByText('CIH-Voiture')).toBeTruthy());
   expect(screen.getByText('Rattaché à CIH')).toBeTruthy();
-  expect(screen.getByText('Disponible')).toBeTruthy();
-  expect(screen.queryByText('Solde')).toBeNull();
+  expect(screen.getByText('Solde')).toBeTruthy();
+  expect(screen.queryByText('Disponible')).toBeNull();
+  expect(screen.queryByTestId('subaccount-negative-badge')).toBeNull();
+  expect(screen.getByTestId('subaccount-balance').props.style).not.toEqual(expect.arrayContaining([expect.objectContaining({ color: '#C14343' })]));
 });
 
 it('menu ⋯ propose "Ajouter de l\'argent" en plus de Modifier/Ajouter une transaction', async () => {
@@ -81,6 +83,9 @@ it('enveloppe négative : montant avec signe moins, pastille « En négatif » e
   renderWithSafeArea(<SubaccountDetailScreen />);
   await waitFor(() => screen.getByTestId('subaccount-balance'));
   expect(screen.getByTestId('subaccount-balance').props.children).toBe('-100 DH');
+  expect(screen.getByTestId('subaccount-balance').props.style).toEqual(expect.arrayContaining([expect.objectContaining({ color: '#C14343' })]));
+  expect(screen.getByText('Solde')).toBeTruthy();
+  expect(screen.queryByText('Disponible')).toBeNull();
   expect(screen.getByTestId('subaccount-negative-badge')).toBeTruthy();
   expect(screen.getByText('En négatif')).toBeTruthy();
   expect(screen.getByText('Dépenses au-delà de la provision de cette enveloppe.')).toBeTruthy();

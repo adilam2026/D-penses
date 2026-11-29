@@ -133,8 +133,17 @@ export function SubaccountDetailScreen() {
           <LinearGradient colors={[gradientFrom, gradientTo]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.balanceCard}>
             <Text style={styles.heroName}>{subaccount.name}</Text>
             <Text style={styles.heroSubtitle}>Rattaché à {account.name}{subaccount.active ? '' : ' · Désactivé'}</Text>
-            <Text style={styles.balanceLabel}>Disponible</Text>
-            <Text style={styles.balanceAmount} testID="subaccount-balance">{formatDh(subaccount.balance)}</Text>
+            <Text style={styles.balanceLabel}>Solde</Text>
+            {/* Solde négatif : montant en rouge avec signe moins, sur une pastille
+                claire pour rester lisible quelle que soit la couleur de la carte. */}
+            <View style={isNegativeAmount(subaccount.balance) ? styles.negativeAmountPill : null}>
+              <Text
+                style={[styles.balanceAmount, isNegativeAmount(subaccount.balance) && styles.balanceAmountNegative]}
+                testID="subaccount-balance"
+              >
+                {formatDh(subaccount.balance)}
+              </Text>
+            </View>
             {isNegativeAmount(subaccount.balance) ? (
               <>
                 <NegativeBadge testID="subaccount-negative-badge" />
@@ -268,6 +277,8 @@ const styles = StyleSheet.create({
   },
   balanceLabel: { fontSize: 11, fontFamily: fontFamily.sansBold, color: 'rgba(255,255,255,0.8)', marginBottom: 2 },
   balanceAmount: { fontSize: 32, fontFamily: fontFamily.displayBold, color: colors.textOnPrimary },
+  balanceAmountNegative: { color: colors.danger },
+  negativeAmountPill: { backgroundColor: colors.dangerLight, borderRadius: radius.pill, paddingHorizontal: spacing.lg, paddingVertical: 2 },
   negativeHint: { fontSize: 11, fontFamily: fontFamily.sansMedium, color: 'rgba(255,255,255,0.85)', marginTop: spacing.xs, textAlign: 'center' },
   // Carte objectif (maquette « Foyer » validée — Détail Épargne/sous-compte) :
   // jauge circulaire centrée, échéance, CTA en-dessous de la carte (pas en

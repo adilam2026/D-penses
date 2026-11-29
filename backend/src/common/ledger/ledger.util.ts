@@ -250,8 +250,13 @@ export async function assertInvariants(tx: TxClient, legs: LedgerLeg[], options:
       const requested = delta.isNegative() ? delta.neg() : new Prisma.Decimal(0);
       const availableBefore = nonAffecte.add(requested);
       const available = availableBefore.isNegative() ? new Prisma.Decimal(0) : availableBefore;
+      // Compte sans enveloppe : jamais de mention d'enveloppes dans le message
+      // (même règle métier, seul le texte change).
+      const hasSubaccounts = (await tx.subaccount.count({ where: { accountId } })) > 0;
       throw new BadRequestException(
-        `Montant disponible insuffisant. ${formatMontant(available)} DH sont disponibles sur ce compte, le reste du solde étant affecté à vos enveloppes. Pour utiliser l'argent d'une enveloppe, sélectionnez cette enveloppe comme source de l'opération.`,
+        hasSubaccounts
+          ? `Montant disponible insuffisant. ${formatMontant(available)} DH sont disponibles sur ce compte, le reste du solde étant affecté à vos enveloppes. Pour utiliser l'argent d'une enveloppe, sélectionnez cette enveloppe comme source de l'opération.`
+          : `Montant disponible insuffisant. ${formatMontant(available)} DH sont disponibles sur ce compte.`,
       );
     }
   }
@@ -342,6 +347,29 @@ export interface InsertOperationParams {
 }
 
 /**
+ * Contre-écriture d'annulation FIDÈLE d'un revenu versé dans une enveloppe :
+ * même nature (INCOME / MEDICAL_REIMBURSEMENT), même montant, même compte et
+ * même enveloppe de destination que l'opération d'origine, et aucune autre
+ * annulation déjà enregistrée pour elle. Toute autre forme (montant ou
+ * enveloppe différents, autre nature, second renversement) ne bénéficie
+ * jamais de l'exception : elle reste soumise aux règles strictes.
+ */
+async function isFaithfulIncomeReversal(
+  tx: TxClient,
+  original: { id: string; kind: string; amount: Prisma.Decimal; destinationAccountId: string | null; destinationSubaccountId: string | null },
+  params: InsertOperationParams,
+): Promise<boolean> {
+  if (original.kind !== 'INCOME' && original.kind !== 'MEDICAL_REIMBURSEMENT') return false;
+  if (params.kind !== original.kind) return false;
+  if (!original.destinationSubaccountId || original.destinationSubaccountId !== params.destinationSubaccountId) return false;
+  if (original.destinationAccountId !== params.destinationAccountId) return false;
+  if (!original.amount.equals(params.amount)) return false;
+  const previousReversals = await tx.financialOperation.count({ where: { reversalOfOperationId: original.id } });
+  // La contre-écriture courante est déjà insérée : elle doit être la seule.
+  return previousReversals === 1;
+}
+
+/**
  * Cœur transactionnel partagé : valide la forme, verrouille les comptes concernés,
  * construit les écritures ledger, insère opération + écritures, vérifie les
  * invariants. Prend un `tx` déjà ouvert (jamais son propre $transaction) afin de
@@ -359,10 +387,12 @@ export async function insertFinancialOperation(tx: TxClient, params: InsertOpera
 
   if (params.amount.lte(0)) throw new BadRequestException('Le montant doit être strictement positif');
 
+  let reversedOriginal: Awaited<ReturnType<TxClient['financialOperation']['findUnique']>> = null;
   if (params.reversalOfOperationId) {
     const original = await tx.financialOperation.findUnique({ where: { id: params.reversalOfOperationId } });
     if (!original || original.householdId !== params.householdId) throw new NotFoundException('Opération à annuler introuvable');
     if (original.reversalOfOperationId) throw new BadRequestException("Impossible d'annuler une opération qui est elle-même un renversement");
+    reversedOriginal = original;
   }
 
   if (params.sourceSubaccountId) await assertSubaccountBelongsToAccount(tx, params.sourceSubaccountId, params.sourceAccountId!);
@@ -416,12 +446,20 @@ export async function insertFinancialOperation(tx: TxClient, params: InsertOpera
     })),
   });
 
-  // Seule une dépense réelle (jamais un renversement, jamais un versement ou
-  // un transfert) peut rendre son enveloppe source négative — le solde global
-  // du compte restant, lui, toujours >= 0 (assertInvariants).
+  // Enveloppes autorisées à devenir négatives du fait de CETTE opération — le
+  // solde global du compte restant, lui, toujours >= 0 (assertInvariants) :
+  // - la source d'une dépense réelle (EXPENSE non renversée) ;
+  // - l'enveloppe d'un revenu (INCOME / MEDICAL_REIMBURSEMENT) dont on
+  //   enregistre la contre-écriture d'annulation, et seulement si elle est
+  //   l'exact inverse du revenu d'origine (cf. isFaithfulIncomeReversal).
+  // Jamais un versement, une réaffectation interne ou un transfert (D2/D3),
+  // jamais un solde d'ouverture (simple allocation de fonds déjà présents).
   const negativeSubaccountIds = new Set<string>();
   if (params.kind === 'EXPENSE' && !params.reversalOfOperationId && params.sourceSubaccountId) {
     negativeSubaccountIds.add(params.sourceSubaccountId);
+  }
+  if (reversedOriginal && params.destinationSubaccountId && (await isFaithfulIncomeReversal(tx, reversedOriginal, params))) {
+    negativeSubaccountIds.add(params.destinationSubaccountId);
   }
   await assertInvariants(tx, legs, { negativeSubaccountIds });
 

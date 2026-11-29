@@ -4,6 +4,7 @@ import { createTestApp } from './setup-app';
 import { FakeMailer } from './support/fake-mailer';
 import { signupVerified } from './support/signup';
 import { MailerService } from '../src/auth/mailer.service';
+import { PrismaService } from '../src/common/prisma/prisma.service';
 
 /**
  * Enveloppes à solde négatif — règle métier définitive :
@@ -22,12 +23,14 @@ describe('Finance Maison — enveloppes à solde négatif', () => {
   let app: INestApplication;
   let http: request.Agent;
   let mailer: FakeMailer;
+  let prisma: PrismaService;
   let counter = 0;
 
   beforeAll(async () => {
     mailer = new FakeMailer();
     app = await createTestApp((builder) => builder.overrideProvider(MailerService).useValue(mailer));
     http = request.agent(app.getHttpServer());
+    prisma = app.get(PrismaService);
   });
 
   afterAll(async () => {
@@ -273,7 +276,8 @@ describe('Finance Maison — enveloppes à solde négatif', () => {
           .set(auth(token))
           .send({ kind: 'TRANSFER', label: 'Transfert', date: today(), amount, sourceAccountId: source.id, destinationAccountId: dest.id });
       const res = await transfer('1000.5').expect(400);
-      expect(res.body.message).toMatch(/Montant disponible insuffisant\. 1000 DH sont disponibles/);
+      // Compte sans enveloppe : message sans aucune mention d'enveloppes.
+      expect(res.body.message).toBe('Montant disponible insuffisant. 1000 DH sont disponibles sur ce compte.');
       await transfer('1000').expect(201);
       expect((await getAccount(token, source.id)).balance).toBe(0);
     });
@@ -318,7 +322,7 @@ describe('Finance Maison — enveloppes à solde négatif', () => {
       expect(after.balance).toBe(2000);
     });
 
-    it('annuler un revenu versé dans une enveloppe déjà dépensée : refusé (seule une dépense rend une enveloppe négative)', async () => {
+    async function incomeSpentScenario() {
       const token = await freshHousehold();
       const compte = await createAccount(token, 'Compte', 1000);
       const a = await createSubaccount(token, compte.id, 'A', 0);
@@ -327,9 +331,133 @@ describe('Finance Maison — enveloppes à solde négatif', () => {
         .set(auth(token))
         .send({ kind: 'INCOME', label: 'Prime', date: today(), amount: '500', destinationAccountId: compte.id, destinationSubaccountId: a.id })
         .expect(201);
-      await expense(token, compte.id, '400', a.id).expect(201); // A = 100
+      await expense(token, compte.id, '400', a.id).expect(201); // A = 100, compte 1 100
+      return { token, compte, a, income: income.body };
+    }
+
+    it('annuler un revenu versé dans une enveloppe déjà dépensée : autorisé si le compte reste >= 0 (A devient négative)', async () => {
+      const { token, compte, a, income } = await incomeSpentScenario();
+      await http.post(`/financial-operations/${income.id}/cancel`).set(auth(token)).send({}).expect(201);
+      const after = await getAccount(token, compte.id);
+      expect(subBalance(after, a.id)).toBe(-400);
+      expect(after.balance).toBe(600);
+      expect(after.nonAffecte).toBe(1000); // non-affecté jamais touché
+      // Une seconde annulation reste impossible.
+      await http.post(`/financial-operations/${income.id}/cancel`).set(auth(token)).send({}).expect(400);
+    });
+
+    it('annuler un revenu : refusé si le solde du compte deviendrait négatif', async () => {
+      const token = await freshHousehold();
+      const compte = await createAccount(token, 'Compte', 0);
+      const a = await createSubaccount(token, compte.id, 'A', 0);
+      const income = await http
+        .post('/financial-operations')
+        .set(auth(token))
+        .send({ kind: 'INCOME', label: 'Prime', date: today(), amount: '500', destinationAccountId: compte.id, destinationSubaccountId: a.id })
+        .expect(201);
+      await expense(token, compte.id, '400', a.id).expect(201); // compte 100
       const res = await http.post(`/financial-operations/${income.body.id}/cancel`).set(auth(token)).send({}).expect(400);
-      expect(res.body.message).toMatch(/Solde insuffisant sur cette enveloppe : 100 DH disponibles/);
+      expect(res.body.message).toMatch(/deviendrait négatif \(-400 DH\)/);
+      expect((await getAccount(token, compte.id)).balance).toBe(100);
+    });
+
+    it('remboursement mutuelle versé dans une enveloppe : son annulation suit la même règle', async () => {
+      const token = await freshHousehold();
+      const compte = await createAccount(token, 'Compte', 1000);
+      const sante = await createSubaccount(token, compte.id, 'Santé', 0);
+      const reimbursement = await http
+        .post('/financial-operations')
+        .set(auth(token))
+        .send({ kind: 'MEDICAL_REIMBURSEMENT', label: 'Mutuelle', date: today(), amount: '300', destinationAccountId: compte.id, destinationSubaccountId: sante.id })
+        .expect(201);
+      await expense(token, compte.id, '250', sante.id).expect(201); // Santé 50
+      await http.post(`/financial-operations/${reimbursement.body.id}/cancel`).set(auth(token)).send({}).expect(201);
+      expect(subBalance(await getAccount(token, compte.id), sante.id)).toBe(-250);
+    });
+
+    it('corriger un revenu à la baisse : l’enveloppe peut devenir négative si le compte reste >= 0', async () => {
+      const { token, compte, a, income } = await incomeSpentScenario();
+      await http
+        .post(`/financial-operations/${income.id}/correct`)
+        .set(auth(token))
+        .send({ label: 'Prime corrigée', date: today(), amount: '300' })
+        .expect(201);
+      const after = await getAccount(token, compte.id);
+      expect(subBalance(after, a.id)).toBe(-100);
+      expect(after.balance).toBe(900);
+    });
+
+    it('contre-écriture NON fidèle (montant ou enveloppe différents) : aucune exception, règles strictes', async () => {
+      const { token, compte, a, income } = await incomeSpentScenario();
+      const b = await createSubaccount(token, compte.id, 'B', 0);
+      const forged = (amount: string, subaccountId: string) =>
+        http.post('/financial-operations').set(auth(token)).send({
+          kind: 'INCOME',
+          label: 'Annulation forgée',
+          date: today(),
+          amount,
+          destinationAccountId: compte.id,
+          destinationSubaccountId: subaccountId,
+          reversalOfOperationId: income.id,
+        });
+      await forged('900', a.id).expect(400); // montant différent
+      await forged('500', b.id).expect(400); // autre enveloppe
+      const after = await getAccount(token, compte.id);
+      expect(subBalance(after, a.id)).toBe(100);
+      expect(subBalance(after, b.id)).toBe(0);
+      expect(after.balance).toBe(1100);
+    });
+
+    it('l’exception ne contourne pas D2/D3 : annuler une réaffectation ou un versement reste limité au solde positif', async () => {
+      const token = await freshHousehold();
+      const compte = await createAccount(token, 'Compte', 1000);
+      const a = await createSubaccount(token, compte.id, 'A', 0);
+      const epargne = await createAccount(token, 'Épargne', 0);
+      const realloc = await http
+        .post('/financial-operations')
+        .set(auth(token))
+        .send({ kind: 'SAVINGS_CONTRIBUTION', label: 'Vers A', date: today(), amount: '500', sourceAccountId: compte.id, destinationAccountId: compte.id, destinationSubaccountId: a.id })
+        .expect(201);
+      const versement = await http
+        .post('/financial-operations')
+        .set(auth(token))
+        .send({ kind: 'SAVINGS_CONTRIBUTION', label: 'Vers épargne', date: today(), amount: '200', sourceAccountId: epargne.id, destinationAccountId: compte.id, destinationSubaccountId: a.id })
+        .expect(400); // épargne vide : refusé (non-affecté)
+      expect(versement.body.message).toBe('Montant disponible insuffisant. 0 DH sont disponibles sur ce compte.');
+      await expense(token, compte.id, '450', a.id).expect(201); // A = 50
+      const res = await http.post(`/financial-operations/${realloc.body.id}/cancel`).set(auth(token)).send({}).expect(400);
+      expect(res.body.message).toMatch(/Solde insuffisant sur cette enveloppe : 50 DH disponibles/);
+    });
+
+    it('cohérence du ledger après annulations et corrections : soldes = somme des écritures, contre-écritures exactes', async () => {
+      const { token, compte, a, income } = await incomeSpentScenario();
+      const op = await expense(token, compte.id, '200', a.id).expect(201);
+      await http.post(`/financial-operations/${op.body.id}/correct`).set(auth(token)).send({ label: 'Corrigée', date: today(), amount: '250' }).expect(201);
+      await http.post(`/financial-operations/${income.id}/cancel`).set(auth(token)).send({}).expect(201);
+
+      const account = await getAccount(token, compte.id);
+      const entries = await prisma.ledgerEntry.findMany({ where: { accountId: compte.id }, include: { financialOperation: true } });
+      const sum = (xs: { amount: unknown }[]) => xs.reduce((acc, e) => acc + Number(e.amount), 0);
+      expect(account.balance).toBe(sum(entries.filter((e) => e.affectsAccountBalance)));
+      expect(subBalance(account, a.id)).toBe(sum(entries.filter((e) => e.subaccountId === a.id)));
+      expect(account.nonAffecte).toBe(account.balance - account.subaccounts.reduce((acc: number, s: any) => acc + s.balance, 0));
+      // 1 000 - 400 - 250 (correction de 200) - 500 (annulation du revenu) + 500 (revenu) = 350 ; A = 500 - 400 - 250 - 500 = -650
+      expect(account.balance).toBe(350);
+      expect(subBalance(account, a.id)).toBe(-650);
+      expect(account.balance).toBeGreaterThanOrEqual(0);
+
+      // Chaque contre-écriture est l'exact inverse de l'opération d'origine.
+      const reversals = await prisma.financialOperation.findMany({
+        where: { reversalOfOperationId: { not: null }, householdId: (await prisma.account.findUniqueOrThrow({ where: { id: compte.id } })).householdId },
+        include: { ledgerEntries: true, reversalOfOperation: { include: { ledgerEntries: true } } },
+      });
+      expect(reversals).toHaveLength(2);
+      for (const reversal of reversals) {
+        const key = (e: { accountId: string; subaccountId: string | null; affectsAccountBalance: boolean }) => `${e.accountId}|${e.subaccountId}|${e.affectsAccountBalance}`;
+        const original = new Map(reversal.reversalOfOperation!.ledgerEntries.map((e) => [key(e), Number(e.amount)]));
+        expect(reversal.ledgerEntries).toHaveLength(original.size);
+        for (const e of reversal.ledgerEntries) expect(Number(e.amount)).toBe(-(original.get(key(e)) ?? NaN));
+      }
     });
   });
 
