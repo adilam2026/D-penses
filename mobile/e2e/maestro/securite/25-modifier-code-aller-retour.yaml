@@ -65,11 +65,9 @@ appId: com.depenses.mobile
 - assertVisible:
     id: "lock-screen"
 - runFlow:
-    file: ../flows/common/enter-pin.yaml
+    file: ../flows/common/enter-pin-auto.yaml
     env:
       DIGITS: ${E2E_ALT_PIN}
-      INPUT_ID: "pin-input"
-      SUBMIT_ID: "lock-submit"
 - assertVisible:
     text: "MES COMPTES"
 

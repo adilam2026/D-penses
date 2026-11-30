@@ -76,11 +76,23 @@ export async function deleteTokens(): Promise<void> {
 /**
  * Personne déjà authentifiée sur cet appareil. L'email sert uniquement à se
  * reconnecter sans le redemander — il n'est jamais affiché en clair.
+ *
+ * `pinLength` : LONGUEUR (4 ou 6) du dernier code accepté par le serveur pour
+ * cette personne sur cet appareil — jamais le code lui-même. Sert uniquement
+ * à valider automatiquement la saisie au bon chiffre. Absente = inconnue
+ * (nouvel appareil, réinstallation) : saisie manuelle avec « Valider ».
  */
+export type PinLength = 4 | 6;
+
 export interface DeviceProfile {
   userId: string;
   firstName: string;
   email: string;
+  pinLength?: PinLength;
+}
+
+function sanitizePinLength(value: unknown): PinLength | undefined {
+  return value === 4 || value === 6 ? value : undefined;
 }
 
 export async function readProfiles(): Promise<DeviceProfile[]> {
@@ -88,7 +100,15 @@ export async function readProfiles(): Promise<DeviceProfile[]> {
   if (!raw) return [];
   try {
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((p) => p && typeof p.userId === 'string' && typeof p.email === 'string') : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((p) => p && typeof p.userId === 'string' && typeof p.email === 'string')
+      .map((p) => {
+        const profile: DeviceProfile = { userId: p.userId, firstName: p.firstName, email: p.email };
+        const pinLength = sanitizePinLength(p.pinLength);
+        if (pinLength) profile.pinLength = pinLength;
+        return profile;
+      });
   } catch {
     return [];
   }
@@ -100,10 +120,18 @@ export async function readCurrentProfile(): Promise<DeviceProfile | null> {
   return (await readProfiles()).find((p) => p.userId === id) ?? null;
 }
 
-/** Enregistre (ou met à jour) la personne et en fait le dernier utilisateur de l'appareil. */
+/**
+ * Enregistre (ou met à jour) la personne et en fait le dernier utilisateur de
+ * l'appareil. Une longueur de code déjà mémorisée est conservée si `profile`
+ * n'en apporte pas de nouvelle (ex. profil reconstruit depuis le serveur).
+ */
 export async function rememberProfile(profile: DeviceProfile): Promise<DeviceProfile[]> {
-  const profiles = (await readProfiles()).filter((p) => p.userId !== profile.userId);
-  const next = [...profiles, profile];
+  const existing = await readProfiles();
+  const previous = existing.find((p) => p.userId === profile.userId);
+  const pinLength = sanitizePinLength(profile.pinLength) ?? previous?.pinLength;
+  const merged: DeviceProfile = { userId: profile.userId, firstName: profile.firstName, email: profile.email };
+  if (pinLength) merged.pinLength = pinLength;
+  const next = [...existing.filter((p) => p.userId !== profile.userId), merged];
   await setItem(KEYS.profiles, JSON.stringify(next));
   await setItem(KEYS.currentProfile, profile.userId);
   return next;

@@ -35,7 +35,13 @@ export function currentRefreshToken(): string | null {
 
 export class ApiError extends Error {
   /** Code métier renvoyé par le backend (PIN_SETUP_REQUIRED, INVALID_PIN, SESSION_INVALID, TOO_MANY_ATTEMPTS…). */
-  constructor(public status: number, message: string, public code?: string) {
+  constructor(
+    public status: number,
+    message: string,
+    public code?: string,
+    /** Blocage des tentatives (429 TOO_MANY_ATTEMPTS) : secondes avant de pouvoir réessayer. */
+    public retryAfterSeconds?: number,
+  ) {
     super(message);
   }
 }
@@ -90,7 +96,8 @@ async function rawFetch(path: string, options: { method?: string; body?: unknown
     const message = Array.isArray(raw) ? raw[0] : raw;
     const code = data && typeof data.code === 'string' ? data.code : undefined;
     if (res.status === 403 && code === 'PIN_SETUP_REQUIRED') pinSetupRequiredHandler?.();
-    throw new ApiError(res.status, message ?? `Erreur ${res.status}`, code);
+    const retryAfterSeconds = data && typeof data.retryAfterSeconds === 'number' ? data.retryAfterSeconds : undefined;
+    throw new ApiError(res.status, message ?? `Erreur ${res.status}`, code, retryAfterSeconds);
   }
   // N'importe quelle mutation qui réussit (POST/PATCH/PUT/DELETE, hors /auth/*)
   // invalide TOUT le cache mémoire, jamais une invalidation ciblée par écran à

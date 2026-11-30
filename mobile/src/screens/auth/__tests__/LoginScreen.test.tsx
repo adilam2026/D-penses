@@ -101,3 +101,53 @@ it('personnes déjà connues : proposées par leur prénom (sans afficher leur e
   await fireEvent.press(screen.getByTestId('login-profile-u-lamiaa'));
   expect(mockSwitchUser).toHaveBeenCalledWith(mockProfiles[0]);
 });
+
+describe('validation automatique selon la longueur mémorisée pour cet email', () => {
+  async function goToCredentialFor(email: string) {
+    await render(<LoginScreen />);
+    await fireEvent.changeText(screen.getByTestId('login-email'), email);
+    await fireEvent.press(screen.getByTestId('login-continue'));
+  }
+
+  it('personne connue de l’appareil (longueur 6) : connexion automatique au 6e chiffre, jamais au 4e, sans bouton', async () => {
+    mockProfiles = [{ userId: 'u-adil', firstName: 'Adil', email: 'adil@example.com', pinLength: 6 } as any];
+    mockSignIn.mockResolvedValue(undefined);
+    await goToCredentialFor(' Adil@Example.com ');
+    expect(screen.queryByTestId('login-submit')).toBeNull();
+    await fireEvent.changeText(screen.getByTestId('pin-input'), '7305');
+    expect(mockSignIn).not.toHaveBeenCalled();
+    await fireEvent.changeText(screen.getByTestId('pin-input'), '730518');
+    await waitFor(() => expect(mockSignIn).toHaveBeenCalledTimes(1));
+    expect(mockSignIn).toHaveBeenCalledWith('Adil@Example.com', '730518');
+  });
+
+  it('erreur : champ vidé, message affiché, nouvelle saisie automatique', async () => {
+    mockProfiles = [{ userId: 'u-adil', firstName: 'Adil', email: 'adil@example.com', pinLength: 4 } as any];
+    mockSignIn.mockRejectedValueOnce(new ApiError(401, 'Identifiants invalides')).mockResolvedValueOnce(undefined);
+    await goToCredentialFor('adil@example.com');
+    await fireEvent.changeText(screen.getByTestId('pin-input'), '1357');
+    await waitFor(() => expect(screen.getByTestId('login-error').props.children).toBe('Identifiants invalides'));
+    expect(screen.getByTestId('pin-input').props.value).toBe('');
+    await fireEvent.changeText(screen.getByTestId('pin-input'), '4829');
+    await waitFor(() => expect(mockSignIn).toHaveBeenCalledTimes(2));
+  });
+
+  it('email inconnu de l’appareil : « Valider » conservé (4 ou 6 chiffres), aucune soumission automatique', async () => {
+    mockProfiles = [{ userId: 'u-adil', firstName: 'Adil', email: 'adil@example.com', pinLength: 4 } as any];
+    await goToCredentialFor('autre@example.com');
+    await fireEvent.changeText(screen.getByTestId('pin-input'), '4829');
+    expect(mockSignIn).not.toHaveBeenCalled();
+    expect(screen.getByTestId('login-submit')).toBeTruthy();
+  });
+
+  it('« Code de longueur différente ? » : saisie manuelle + Valider', async () => {
+    mockProfiles = [{ userId: 'u-adil', firstName: 'Adil', email: 'adil@example.com', pinLength: 6 } as any];
+    mockSignIn.mockResolvedValue(undefined);
+    await goToCredentialFor('adil@example.com');
+    await fireEvent.press(screen.getByTestId('login-other-length'));
+    await fireEvent.changeText(screen.getByTestId('pin-input'), '4829');
+    expect(mockSignIn).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByTestId('login-submit'));
+    await waitFor(() => expect(mockSignIn).toHaveBeenCalledWith('adil@example.com', '4829'));
+  });
+});

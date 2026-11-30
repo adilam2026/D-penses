@@ -1,0 +1,11 @@
+appId: com.depenses.mobile
+---
+# Sous-flow : saisit ${DIGITS} au CLAVIER NUMÉRIQUE NATIF dans le champ
+# `pin-input` quand la longueur du code est déjà mémorisée sur l'appareil
+# (écran verrouillé après une première connexion réussie) : la vérification
+# part automatiquement au dernier chiffre — aucun bouton « Valider » à toucher
+# (il n'existe pas dans ce mode). Première connexion (longueur inconnue) :
+# utiliser enter-pin.yaml (« Valider »).
+- tapOn:
+    id: "pin-input"
+- inputText: "${DIGITS}"

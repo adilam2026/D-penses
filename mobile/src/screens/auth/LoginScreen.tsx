@@ -4,8 +4,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { useAuth } from '../../auth/AuthContext';
 import { ApiError } from '../../api/client';
-import { PinInput, PinLengthHint } from '../../ui/PinInput';
-import { isValidPinLength, PIN_MAX_LENGTH } from '../../auth/pinRules';
+import { PinInput } from '../../ui/PinInput';
+import { PinEntryField, useLockout } from './PinEntryField';
 import { colors, fontFamily, spacing } from '../../ui/theme';
 import { AuthHeader } from './AuthHeader';
 import { authStyles, initialOf } from './authStyles';
@@ -23,7 +23,9 @@ export function LoginScreen() {
   const { signIn, profiles, switchUser } = useAuth();
   const navigation = useNavigation<any>();
   const [step, setStep] = useState<'email' | 'credential'>('email');
-  // 'pin' (fonctionnement normal) : code de 4 ou 6 chiffres + « Valider » (aucune validation automatique).
+  // 'pin' (fonctionnement normal) : code de 4 ou 6 chiffres — vérification
+  // automatique si la longueur est connue pour cet email sur l'appareil,
+  // sinon « Valider » (cf. PinEntryField).
   // 'legacy' (transition) : ancien mot de passe de longueur variable + « Se connecter ».
   const [mode, setMode] = useState<'pin' | 'legacy'>('pin');
   const [email, setEmail] = useState('');
@@ -31,15 +33,33 @@ export function LoginScreen() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const canSubmit = !loading && (mode === 'pin' ? isValidPinLength(credential) : credential.length >= LEGACY_MIN);
+  const { locked, lockFor } = useLockout();
+  const canSubmitLegacy = !loading && credential.length >= LEGACY_MIN;
+  // Longueur du code mémorisée pour CET email sur l'appareil (jamais le code) — inconnue sinon.
+  const knownPinLength = profiles.find((p) => p.email.trim().toLowerCase() === email.trim().toLowerCase())?.pinLength;
 
-  async function submit(value: string) {
+  function showError(err: unknown) {
+    if (err instanceof ApiError && err.code === 'TOO_MANY_ATTEMPTS' && err.retryAfterSeconds) lockFor(err.retryAfterSeconds);
+    setError(err instanceof ApiError && err.status < 500 ? err.message : 'Connexion impossible');
+  }
+
+  async function submitPin(pin: string) {
+    setError(null);
+    try {
+      await signIn(email.trim(), pin);
+    } catch (err) {
+      showError(err);
+    }
+  }
+
+  async function submitLegacy(value: string) {
+    if (!canSubmitLegacy) return;
     setError(null);
     setLoading(true);
     try {
       await signIn(email.trim(), value);
     } catch (err) {
-      setError(err instanceof ApiError && err.status < 500 ? err.message : 'Connexion impossible');
+      showError(err);
     } finally {
       setCredential('');
       setLoading(false);
@@ -137,36 +157,43 @@ export function LoginScreen() {
                   <Text style={styles.changeEmail}>Modifier</Text>
                 </TouchableOpacity>
               </View>
-              <PinInput
-                // Remonté au changement de mode : champ vide, clavier rouvert.
-                key={mode}
-                value={credential}
-                onChange={setCredential}
-                maxLength={mode === 'pin' ? PIN_MAX_LENGTH : LEGACY_MAX}
-                onSubmit={() => canSubmit && submit(credential)}
-                editable={!loading}
-                accessibilityLabel={mode === 'pin' ? 'Votre code' : 'Ancien mot de passe'}
-                placeholder={mode === 'pin' ? '••••' : '••••••••'}
-              />
-              {mode === 'pin' ? <PinLengthHint length={credential.length} /> : null}
-              {error ? (
-                <Text style={authStyles.error} testID="login-error">
-                  {error}
-                </Text>
-              ) : null}
-              <TouchableOpacity
-                style={[authStyles.button, styles.submit, !canSubmit && authStyles.buttonDisabled]}
-                onPress={() => submit(credential)}
-                disabled={!canSubmit}
-                accessibilityState={{ disabled: !canSubmit }}
-                testID="login-submit"
-              >
-                {loading ? (
-                  <ActivityIndicator color={colors.textOnPrimary} />
-                ) : (
-                  <Text style={authStyles.buttonText}>{mode === 'pin' ? 'Valider' : 'Se connecter'}</Text>
-                )}
-              </TouchableOpacity>
+              {mode === 'pin' ? (
+                <PinEntryField
+                  key={`pin-${knownPinLength ?? 'inconnue'}`}
+                  knownLength={knownPinLength}
+                  onSubmit={submitPin}
+                  error={error}
+                  disabled={locked}
+                  testIDPrefix="login"
+                />
+              ) : (
+                <>
+                  <PinInput
+                    key="legacy"
+                    value={credential}
+                    onChange={setCredential}
+                    maxLength={LEGACY_MAX}
+                    onSubmit={() => canSubmitLegacy && submitLegacy(credential)}
+                    editable={!loading}
+                    accessibilityLabel="Ancien mot de passe"
+                    placeholder="••••••••"
+                  />
+                  {error ? (
+                    <Text style={authStyles.error} testID="login-error">
+                      {error}
+                    </Text>
+                  ) : null}
+                  <TouchableOpacity
+                    style={[authStyles.button, styles.submit, !canSubmitLegacy && authStyles.buttonDisabled]}
+                    onPress={() => submitLegacy(credential)}
+                    disabled={!canSubmitLegacy}
+                    accessibilityState={{ disabled: !canSubmitLegacy }}
+                    testID="login-submit"
+                  >
+                    {loading ? <ActivityIndicator color={colors.textOnPrimary} /> : <Text style={authStyles.buttonText}>Se connecter</Text>}
+                  </TouchableOpacity>
+                </>
+              )}
             </View>
 
             <View style={authStyles.links}>

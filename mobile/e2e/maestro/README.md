@@ -97,8 +97,13 @@ cette recette (aucun impact visuel, aucune modification de design) :
   uniquement), `login-signup-link`, `login-forgot`
 - création du code : `create-pin-create`, `create-pin-confirm`,
   `create-pin-input-create`, `create-pin-input-confirm`, `create-pin-submit`
-- écran verrouillé : `lock-screen`, `lock-name`, `pin-input`, `lock-submit`,
-  `lock-forgot`, `lock-switch-user`
+- écran verrouillé : `lock-screen`, `lock-name`, `pin-input`, `lock-forgot`,
+  `lock-switch-user`. Longueur du code mémorisée sur l'appareil (après une
+  connexion réussie) : vérification automatique au dernier chiffre, sans
+  bouton (`flows/common/enter-pin-auto.yaml`) ; `lock-other-length`
+  (« Code de longueur différente ? ») repasse en saisie manuelle avec
+  `lock-submit`. Longueur inconnue (appareil vierge, `clearState`) :
+  `lock-submit` / `login-submit` (« Valider ») comme avant
 - Paramètres > Sécurité : `settings-change-pin-row` ; modifier mon code :
   `change-pin-current-input`, `change-pin-current-submit`,
   `change-pin-error`, `change-pin-success`, `change-pin-finish`

@@ -17,10 +17,12 @@ jest.mock('../../api/client', () => {
   class ApiError extends Error {
     status: number;
     code?: string;
-    constructor(status: number, message: string, errorCode?: string) {
+    retryAfterSeconds?: number;
+    constructor(status: number, message: string, errorCode?: string, retryAfterSeconds?: number) {
       super(message);
       this.status = status;
       this.code = errorCode;
+      this.retryAfterSeconds = retryAfterSeconds;
     }
   }
   return {
@@ -96,10 +98,14 @@ async function start() {
 // masqué aux lecteurs d'écran (voulu) — la sonde de test doit donc l'inclure.
 const status = () => screen.getByTestId('status', { includeHiddenElements: true }).props.children as string;
 
-/** Code au clavier natif sur l'écran verrouillé, puis « Valider » (aucune validation automatique). */
+/**
+ * Code au clavier natif sur l'écran verrouillé : vérification automatique si
+ * la longueur est connue sur l'appareil, sinon « Valider ».
+ */
 async function enterLockPin(digits: string) {
   await fireEvent.changeText(screen.getByTestId('pin-input'), digits);
-  await fireEvent.press(screen.getByTestId('lock-submit'));
+  const submit = screen.queryByTestId('lock-submit');
+  if (submit) await fireEvent.press(submit);
 }
 
 /** Nouveau code puis confirmation (CreatePinSteps), au clavier natif. */
@@ -402,6 +408,8 @@ describe('fenêtre fixe de 60 minutes depuis la dernière saisie correcte du cod
     });
     expect(mocked.setPin).toHaveBeenCalledWith('730518', '4829');
     expect(mocked.setTokens).toHaveBeenLastCalledWith(tokens());
+    // La longueur du nouveau code (4) remplace l'ancienne : prochain déverrouillage automatique au 4e chiffre.
+    expect((await readProfiles()).find((p) => p.userId === ADIL.userId)?.pinLength).toBe(4);
     // Pas de reconnexion : toujours dans l'application.
     expect(status()).toBe('signedIn');
     expect(isLocked()).toBe(false);
@@ -443,7 +451,8 @@ describe('transition ancien mot de passe -> code personnel (4 ou 6 chiffres)', (
     await createPin('730518');
     await waitFor(() => expect(status()).toBe('signedIn'));
     expect(mocked.setPin).toHaveBeenCalledWith('87654321', '730518');
-    expect(await readProfiles()).toEqual([ADIL]);
+    // Seule la LONGUEUR du nouveau code est mémorisée, jamais le code.
+    expect(await readProfiles()).toEqual([{ ...ADIL, pinLength: 6 }]);
   });
 
   it('nouvel appareil : l’ancien mot de passe vient d’être saisi, seulement création + confirmation', async () => {
@@ -674,4 +683,167 @@ describe('session devenue invalide pendant l’utilisation', () => {
     expect(status()).toBe('locked');
     expect(screen.getByTestId('lock-name').props.children).toBe('Adil');
   });
+});
+
+describe('validation automatique du code (connexion et déverrouillage)', () => {
+  async function lockedWith(profile: typeof ADIL & { pinLength?: 4 | 6 }) {
+    await rememberProfile(profile);
+    mocked.loadStoredTokens.mockResolvedValue({ accessToken: 'a', refreshToken: 'r' });
+    mocked.getAuthSession.mockResolvedValue({ ...ADIL, mustSetPin: false });
+    mocked.currentRefreshToken.mockReturnValue('refresh-adil');
+    await start();
+    await waitFor(() => screen.getByTestId('lock-gate'));
+  }
+  const type = (digits: string) => fireEvent.changeText(screen.getByTestId('pin-input'), digits);
+
+  it('longueur connue 4 : vérification au 4e chiffre, sans bouton « Valider »', async () => {
+    mocked.unlock.mockResolvedValue(tokens());
+    await lockedWith({ ...ADIL, pinLength: 4 });
+    expect(screen.queryByTestId('lock-submit')).toBeNull();
+    expect(screen.getByTestId('pin-input').props.maxLength).toBe(4);
+    await type('482');
+    expect(mocked.unlock).not.toHaveBeenCalled();
+    await type('4829');
+    await waitFor(() => expect(status()).toBe('signedIn'));
+    expect(mocked.unlock).toHaveBeenCalledTimes(1);
+    expect(mocked.unlock).toHaveBeenCalledWith('refresh-adil', '4829');
+  });
+
+  it('longueur connue 6 : AUCUNE tentative au 4e chiffre, vérification au 6e', async () => {
+    mocked.unlock.mockResolvedValue(tokens());
+    await lockedWith({ ...ADIL, pinLength: 6 });
+    expect(screen.getByTestId('pin-input').props.maxLength).toBe(6);
+    await type('7305');
+    await type('73051');
+    expect(mocked.unlock).not.toHaveBeenCalled();
+    await type('730518');
+    await waitFor(() => expect(status()).toBe('signedIn'));
+    expect(mocked.unlock).toHaveBeenCalledTimes(1);
+  });
+
+  it('une seule requête par tentative : toute saisie pendant la vérification est ignorée', async () => {
+    let resolve: (v: unknown) => void = () => undefined;
+    mocked.unlock.mockImplementation(() => new Promise((r) => (resolve = r)) as never);
+    await lockedWith({ ...ADIL, pinLength: 4 });
+    await type('4829');
+    expect(screen.getByTestId('pin-input').props.editable).toBe(false);
+    await type('4829');
+    await fireEvent(screen.getByTestId('pin-input'), 'submitEditing');
+    expect(mocked.unlock).toHaveBeenCalledTimes(1);
+    await act(async () => resolve(tokens()));
+    await waitFor(() => expect(status()).toBe('signedIn'));
+    expect(mocked.unlock).toHaveBeenCalledTimes(1);
+  });
+
+  it('code incorrect : erreur claire, champ vidé, nouvelle saisie automatique possible ; longueur mémorisée conservée', async () => {
+    mocked.unlock.mockRejectedValueOnce(new api.ApiError(401, 'Code incorrect', 'INVALID_PIN')).mockResolvedValueOnce(tokens());
+    await lockedWith({ ...ADIL, pinLength: 4 });
+    await type('1357');
+    await waitFor(() => expect(screen.getByTestId('lock-error').props.children).toBe('Code incorrect'));
+    expect(screen.getByTestId('pin-input').props.value).toBe('');
+    expect(screen.getByTestId('pin-input').props.editable).toBe(true);
+    expect((await readProfiles())[0].pinLength).toBe(4); // une erreur ne supprime jamais la longueur
+    await type('4829');
+    await waitFor(() => expect(status()).toBe('signedIn'));
+    expect(mocked.unlock).toHaveBeenCalledTimes(2);
+  });
+
+  it('compte bloqué (429) : message du serveur, saisie désactivée pendant le blocage', async () => {
+    mocked.unlock.mockRejectedValue(new api.ApiError(429, 'Trop de tentatives. Réessayez dans 1 minute.', 'TOO_MANY_ATTEMPTS', 60));
+    await lockedWith({ ...ADIL, pinLength: 4 });
+    await type('1357');
+    await waitFor(() => expect(screen.getByTestId('lock-error').props.children).toBe('Trop de tentatives. Réessayez dans 1 minute.'));
+    expect(screen.getByTestId('pin-input').props.editable).toBe(false);
+    await type('4829');
+    expect(mocked.unlock).toHaveBeenCalledTimes(1);
+  });
+
+  it('longueur inconnue (nouvel appareil) : « Valider » à 4 ou 6 chiffres, puis longueur mémorisée', async () => {
+    mocked.unlock.mockResolvedValue(tokens());
+    await lockedWith(ADIL);
+    const submit = () => screen.getByTestId('lock-submit');
+    await type('48291');
+    expect(submit().props.accessibilityState.disabled).toBe(true);
+    await type('4829');
+    expect(mocked.unlock).not.toHaveBeenCalled(); // jamais automatique sans longueur connue
+    await fireEvent.press(submit());
+    await waitFor(() => expect(status()).toBe('signedIn'));
+    expect((await readProfiles())[0].pinLength).toBe(4);
+  });
+
+  it('« Code de longueur différente ? » : saisie manuelle 4 ou 6 + Valider, aucun essai automatique, nouvelle longueur mémorisée', async () => {
+    mocked.unlock.mockResolvedValue(tokens());
+    await lockedWith({ ...ADIL, pinLength: 6 });
+    await fireEvent.press(screen.getByTestId('lock-other-length'));
+    expect(screen.getByTestId('pin-input').props.maxLength).toBe(6);
+    await type('4829');
+    expect(mocked.unlock).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByTestId('lock-submit'));
+    await waitFor(() => expect(status()).toBe('signedIn'));
+    expect(mocked.unlock).toHaveBeenCalledWith('refresh-adil', '4829');
+    expect((await readProfiles())[0].pinLength).toBe(4);
+  });
+
+  it('jamais le code dans le stockage sécurisé : seulement sa longueur', async () => {
+    mocked.unlock.mockResolvedValue(tokens());
+    await lockedWith({ ...ADIL, pinLength: 6 });
+    await type('730518');
+    await waitFor(() => expect(status()).toBe('signedIn'));
+    const stored = [...secureStore.values()].join('|');
+    expect(stored).not.toContain('730518');
+    expect(stored).toContain('"pinLength":6');
+  });
+
+  it('session expirée : reconnexion avec l’email mémorisé, longueur conservée puis confirmée', async () => {
+    mocked.unlock.mockRejectedValue(new api.ApiError(401, 'Session expirée', 'SESSION_INVALID'));
+    mocked.login.mockResolvedValue(tokens());
+    await lockedWith({ ...ADIL, pinLength: 6 });
+    await type('730518');
+    await waitFor(() => expect(status()).toBe('signedIn'));
+    expect(mocked.login).toHaveBeenCalledWith(ADIL.email, '730518');
+    expect((await readProfiles())[0].pinLength).toBe(6);
+  });
+
+  it('« Code oublié ? » : la longueur du NOUVEAU code est mémorisée', async () => {
+    await rememberProfile({ ...ADIL, pinLength: 6 });
+    mocked.loadStoredTokens.mockResolvedValue({ accessToken: null, refreshToken: null });
+    mocked.requestPinReset.mockResolvedValue({ sent: true });
+    mocked.verifyPinReset.mockResolvedValue({ resetToken: 'reset-1' });
+    mocked.completePinReset.mockResolvedValue(tokens());
+    await start();
+    await waitFor(() => screen.getByTestId('lock-gate'));
+    await fireEvent.press(screen.getByTestId('lock-forgot'));
+    await fireEvent.press(screen.getByTestId('forgot-send'));
+    await waitFor(() => screen.getByTestId('forgot-code-input'));
+    await fireEvent.changeText(screen.getByTestId('forgot-code-input'), '246810');
+    await waitFor(() => screen.getByTestId('create-pin-input-create'));
+    await createPin('4829');
+    await waitFor(() => expect(status()).toBe('signedIn'));
+    expect((await readProfiles())[0].pinLength).toBe(4);
+  });
+});
+
+it('inscription : la longueur du code choisi est mémorisée une fois l’email confirmé (jamais le code)', async () => {
+  mocked.signup.mockResolvedValue({ requiresEmailVerification: true } as never);
+  mocked.verifyEmailOtp.mockResolvedValue(tokens());
+  let auth: ReturnType<typeof useAuth> | undefined;
+  function Grab() {
+    auth = useAuth();
+    return null;
+  }
+  await render(
+    <AuthProvider>
+      <Grab />
+      <Harness />
+    </AuthProvider>,
+  );
+  await waitFor(() => expect(status()).toBe('signedOut'));
+  await act(async () => {
+    await auth!.signUp(ADIL.email, '4829', 'Adil', 'Taha');
+    await auth!.verifyEmail(ADIL.email, '135790');
+  });
+  expect(status()).toBe('signedIn');
+  const stored = await readProfiles();
+  expect(stored).toEqual([{ ...ADIL, pinLength: 4 }]);
+  expect([...secureStore.values()].join('|')).not.toContain('4829');
 });

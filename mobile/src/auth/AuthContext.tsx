@@ -2,7 +2,8 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { AppState, Platform } from 'react-native';
 import * as api from '../api/client';
 import { clearCache } from '../state/cache';
-import { DeviceProfile, readCurrentProfile, readProfiles, rememberProfile, selectProfile } from './secureStorage';
+import { DeviceProfile, PinLength, readCurrentProfile, readProfiles, rememberProfile, selectProfile } from './secureStorage';
+import { isValidPinLength } from './pinRules';
 import { isUnlockWindowExpired, PinAuthMoment, pinAuthMomentNow } from './unlockWindow';
 
 /**
@@ -51,6 +52,17 @@ interface AuthState {
 
 const AuthContext = createContext<AuthState | undefined>(undefined);
 
+/** Longueur (4 ou 6) d'un code personnel valide — jamais le code lui-même ; undefined pour tout autre credential (ancien mot de passe…). */
+function pinLengthOf(credential: string | null | undefined): PinLength | undefined {
+  return credential && isValidPinLength(credential) ? (credential.length as PinLength) : undefined;
+}
+
+/** Profil reconstruit depuis le serveur : on y reporte la longueur déjà mémorisée sur l'appareil. */
+function withKnownPinLength(profile: DeviceProfile, known: DeviceProfile[]): DeviceProfile {
+  const pinLength = known.find((p) => p.userId === profile.userId)?.pinLength;
+  return pinLength ? { ...profile, pinLength } : profile;
+}
+
 /**
  * État d'authentification / verrouillage / foyer actif. Le code personnel
  * n'est jamais vérifié ni stocké localement : déverrouiller = /auth/unlock
@@ -66,6 +78,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [pinSetupNeedsCurrent, setPinSetupNeedsCurrent] = useState(true);
   // Credential saisi juste avant la transition : en mémoire uniquement, effacé dès le code créé.
   const pendingCredential = useRef<string | null>(null);
+  // Longueur du code choisi à l'inscription, mémorisée une fois l'email confirmé (jamais le code).
+  const pendingSignupPinLength = useRef<PinLength | undefined>(undefined);
   const statusRef = useRef<Status>(status);
   statusRef.current = status;
   const profileRef = useRef<DeviceProfile | null>(profile);
@@ -104,10 +118,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
    * de passe : la fenêtre s'ouvre à la création du code).
    */
   const acceptAuth = useCallback(
-    async (res: api.AuthResultApi, email: string, credential: string | null) => {
+    async (res: api.AuthResultApi, email: string, credential: string | null, acceptedPinLength?: PinLength) => {
       await api.setTokens(res);
       clearCache();
       const next: DeviceProfile = { userId: res.user.id, firstName: res.user.firstName, email };
+      // Code accepté par le serveur : sa LONGUEUR remplace celle mémorisée (jamais le code).
+      const pinLength = res.mustSetPin ? undefined : (acceptedPinLength ?? pinLengthOf(credential));
+      if (pinLength) next.pinLength = pinLength;
       setProfile(next);
       if (res.mustSetPin) {
         pinAuthAt.current = null;
@@ -117,7 +134,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       pendingCredential.current = null;
       markPinAuth();
-      setProfiles(await rememberProfile(next));
+      const remembered = await rememberProfile(next);
+      setProfiles(remembered);
+      setProfile(remembered.find((p) => p.userId === next.userId) ?? next);
       await enterApp();
     },
     [enterApp, markPinAuth, requirePinSetup],
@@ -140,7 +159,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // Seul le serveur dit si la transition est requise — jamais une valeur stockée localement.
         const session = await api.getAuthSession();
         if (cancelled) return;
-        const fromServer: DeviceProfile = { userId: session.userId, firstName: session.firstName, email: session.email };
+        const fromServer = withKnownPinLength({ userId: session.userId, firstName: session.firstName, email: session.email }, known);
         setProfile(fromServer);
         if (session.mustSetPin) {
           pendingCredential.current = null;
@@ -253,7 +272,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await api.setTokens(res);
       markPinAuth();
       const current = profileRef.current;
-      if (current) setProfiles(await rememberProfile(current));
+      if (current) {
+        const updated: DeviceProfile = { ...current, pinLength: pinLengthOf(newPin) ?? current.pinLength };
+        setProfiles(await rememberProfile(updated));
+        setProfile(updated);
+      }
       await enterApp();
     },
     [enterApp, markPinAuth],
@@ -262,12 +285,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Aucune session n'existe tant que l'email n'est pas confirmé (voir verifyEmail).
   const signUp = useCallback(async (email: string, pin: string, firstName: string, lastName: string) => {
     await api.signup(email, pin, firstName, lastName);
+    pendingSignupPinLength.current = pinLengthOf(pin);
   }, []);
 
   const verifyEmail = useCallback(
     async (email: string, code: string) => {
       const res = await api.verifyEmailOtp(email, code);
-      await acceptAuth(res, email, null);
+      const signupPinLength = pendingSignupPinLength.current;
+      pendingSignupPinLength.current = undefined;
+      await acceptAuth(res, email, null, signupPinLength);
     },
     [acceptAuth],
   );
@@ -284,7 +310,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const completePinReset = useCallback(
     async (email: string, resetToken: string, newPin: string) => {
       const res = await api.completePinReset(resetToken, newPin);
-      await acceptAuth(res, email, null);
+      await acceptAuth(res, email, null, pinLengthOf(newPin));
     },
     [acceptAuth],
   );
@@ -301,6 +327,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const res = await api.setPin(currentPin, newPin);
       await api.setTokens(res);
       markPinAuth();
+      const current = profileRef.current;
+      const pinLength = pinLengthOf(newPin);
+      if (current && pinLength) {
+        const updated: DeviceProfile = { ...current, pinLength };
+        setProfiles(await rememberProfile(updated));
+        setProfile(updated);
+      }
     },
     [markPinAuth],
   );

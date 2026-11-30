@@ -1,11 +1,10 @@
 import React, { useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../auth/AuthContext';
 import { ApiError } from '../../api/client';
-import { isValidPinLength, PIN_MAX_LENGTH } from '../../auth/pinRules';
-import { PinInput, PinLengthHint } from '../../ui/PinInput';
 import { ForgotPinFlow } from './ForgotPinFlow';
+import { PinEntryField, useLockout } from './PinEntryField';
 import { colors, spacing } from '../../ui/theme';
 import { AuthHeader } from './AuthHeader';
 import { authStyles, initialOf } from './authStyles';
@@ -13,31 +12,24 @@ import { authStyles, initialOf } from './authStyles';
 /**
  * Écran verrouillé : Finance Maison (discret), initiale + prénom (jamais
  * l'email), champ de code au clavier numérique natif, « Code oublié ? »,
- * « Changer d'utilisateur » — on déverrouille, on ne se reconnecte pas. Code
- * de 4 ou 6 chiffres : aucune validation automatique, « Valider » actif à 4
- * et 6 chiffres. Le code est vérifié par le serveur, puis effacé de la mémoire.
+ * « Changer d'utilisateur » — on déverrouille, on ne se reconnecte pas.
+ * Longueur du code connue sur cet appareil : vérification automatique au
+ * dernier chiffre (cf. PinEntryField) ; sinon 4 ou 6 chiffres + « Valider ».
+ * Le code est vérifié par le serveur, puis effacé de la mémoire.
  */
 export function LockScreen() {
   const { profile, profiles, unlock, switchUser } = useAuth();
   const [mode, setMode] = useState<'pin' | 'forgot' | 'switch'>('pin');
-  const [value, setValue] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { locked, lockFor } = useLockout();
 
-  const canSubmit = !busy && isValidPinLength(value);
-
-  async function submit() {
-    if (!canSubmit) return;
-    const pin = value;
-    setBusy(true);
+  async function submit(pin: string) {
     setError(null);
     try {
       await unlock(pin);
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'TOO_MANY_ATTEMPTS' && err.retryAfterSeconds) lockFor(err.retryAfterSeconds);
       setError(err instanceof ApiError && err.status < 500 ? err.message : 'Vérification impossible — vérifiez votre connexion.');
-    } finally {
-      setValue('');
-      setBusy(false);
     }
   }
 
@@ -56,22 +48,7 @@ export function LockScreen() {
             {profile?.firstName ?? ''}
           </Text>
           <View style={styles.pinBlock}>
-            <PinInput value={value} onChange={setValue} maxLength={PIN_MAX_LENGTH} onSubmit={submit} editable={!busy} accessibilityLabel="Votre code" />
-            <PinLengthHint length={value.length} />
-            {error ? (
-              <Text style={[authStyles.error, styles.error]} testID="lock-error">
-                {error}
-              </Text>
-            ) : null}
-            <TouchableOpacity
-              style={[authStyles.button, !canSubmit && authStyles.buttonDisabled]}
-              disabled={!canSubmit}
-              onPress={submit}
-              accessibilityState={{ disabled: !canSubmit }}
-              testID="lock-submit"
-            >
-              {busy ? <ActivityIndicator color={colors.textOnPrimary} /> : <Text style={authStyles.buttonText}>Valider</Text>}
-            </TouchableOpacity>
+            <PinEntryField knownLength={profile?.pinLength} onSubmit={submit} error={error} disabled={locked} testIDPrefix="lock" />
           </View>
           <View style={styles.links}>
             {profile ? (
@@ -125,7 +102,6 @@ export function LockScreen() {
 const styles = StyleSheet.create({
   screen: { justifyContent: 'flex-start', paddingTop: spacing.xxl },
   center: { flexGrow: 1, alignItems: 'center', justifyContent: 'center' },
-  error: { marginTop: spacing.sm },
   pinBlock: { alignSelf: 'stretch', marginTop: spacing.md },
   links: { marginTop: spacing.lg, alignItems: 'center' },
 });
